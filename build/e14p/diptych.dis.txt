@@ -1,0 +1,621 @@
+
+x.elf:     file format elf32-mn10300
+
+
+Disassembly of section .hook_ic:
+
+610e9069 <.hook_ic>:
+610e9069:	dc ff 70 23 ff                                  	jmp	60320168 <dp_ic_hook>
+610e906e:	cb                                              	nop	
+
+Disassembly of section .hook_str:
+
+610e90fe <.hook_str>:
+610e90fe:	dc 9c 70 23 ff                                  	jmp	6032019a <dp_str_hook>
+610e9103:	cb                                              	nop	
+
+Disassembly of section .hook_crg:
+
+611bb3eb <.hook_crg>:
+611bb3eb:	dc 17 4e 16 ff                                  	jmp	60320202 <dp_spec_hook>
+611bb3f0:	cb                                              	nop	
+
+Disassembly of section .hook_crs:
+
+60061204 <.hook_crs>:
+60061204:	dc 4c f0 2b 00                                  	jmp	60320250 <dp_sin_hook>
+60061209:	cb                                              	nop	
+6006120a:	cb                                              	nop	
+6006120b:	cb                                              	nop	
+
+Disassembly of section .hook_crb:
+
+6006128f <.hook_crb>:
+6006128f:	dc d5 ef 2b 00                                  	jmp	60320264 <dp_sbuf_hook>
+60061294:	cb                                              	nop	
+
+Disassembly of section .hook_mes:
+
+60c9dfef <.hook_mes>:
+60c9dfef:	dc 59 20 68 ff                                  	jmp	60320048 <dp_exe_dump>
+60c9dff4:	cb                                              	nop	
+
+Disassembly of section .text:
+
+60320000 <dp_state_hdr>:
+60320000:	44                                              	inc	d1
+60320001:	49                                              	inc	a2
+60320002:	50                                              	inc4	a0
+60320003:	54                                              	asl2	d0
+60320004:	00                                              	clr	d0
+60320005:	00                                              	clr	d0
+60320006:	10                                              	extb	d0
+	...
+
+60320008 <dp_str_next>:
+60320008:	00                                              	clr	d0
+60320009:	00                                              	clr	d0
+	...
+
+6032000c <dp_ic_next>:
+6032000c:	00                                              	clr	d0
+6032000d:	00                                              	clr	d0
+	...
+
+60320010 <dp_crg_next>:
+60320010:	00                                              	clr	d0
+60320011:	00                                              	clr	d0
+	...
+
+60320014 <dp_crs_next>:
+60320014:	00                                              	clr	d0
+60320015:	00                                              	clr	d0
+	...
+
+60320018 <dp_crb_next>:
+60320018:	00                                              	clr	d0
+60320019:	00                                              	clr	d0
+	...
+
+6032001c <dp_gc269_next>:
+6032001c:	00                                              	clr	d0
+6032001d:	00                                              	clr	d0
+	...
+
+60320020 <dp_dumped>:
+60320020:	00                                              	clr	d0
+60320021:	00                                              	clr	d0
+	...
+
+60320024 <dp_fp_tmp>:
+60320024:	00                                              	clr	d0
+60320025:	00                                              	clr	d0
+	...
+
+60320028 <dp_hdr>:
+60320028:	44                                              	inc	d1
+60320029:	49                                              	inc	a2
+6032002a:	50                                              	inc4	a0
+6032002b:	54                                              	asl2	d0
+6032002c:	00                                              	clr	d0
+6032002d:	00                                              	clr	d0
+6032002e:	10                                              	extb	d0
+	...
+
+60320030 <dp_h_out>:
+60320030:	00                                              	clr	d0
+60320031:	00                                              	clr	d0
+	...
+
+60320034 <dp_h_qptr>:
+60320034:	00                                              	clr	d0
+60320035:	00                                              	clr	d0
+	...
+
+60320038 <dp_h_qcnt>:
+60320038:	00                                              	clr	d0
+60320039:	00                                              	clr	d0
+	...
+
+6032003c <dp_h_h1>:
+6032003c:	00                                              	clr	d0
+6032003d:	00                                              	clr	d0
+	...
+
+60320040 <dp_h_h2>:
+60320040:	00                                              	clr	d0
+60320041:	00                                              	clr	d0
+	...
+
+60320044 <dp_h_disp>:
+60320044:	00                                              	clr	d0
+60320045:	00                                              	clr	d0
+	...
+
+60320048 <dp_exe_dump>:
+60320048:	fc a4 20 00 32 60                               	mov	(60320020 <dp_dumped>),d0
+6032004e:	a0 00                                           	cmp	0,d0
+60320050:	c8 05                                           	beq	60320055 <.L0^A_0>
+60320052:	cc 0b 01                                        	jmp	6032015d <.L9^B1>
+
+60320055 <.L0^A_0>:
+60320055:	f8 fe dc                                        	add	-36,sp
+60320058:	42 00                                           	mov	d0,(sp)
+6032005a:	46 04                                           	mov	d1,(4,sp)
+6032005c:	4a 08                                           	mov	d2,(8,sp)
+6032005e:	4e 0c                                           	mov	d3,(12,sp)
+60320060:	43 10                                           	mov	a0,(16,sp)
+60320062:	47 14                                           	mov	a1,(20,sp)
+60320064:	4b 18                                           	mov	a2,(24,sp)
+60320066:	4f 1c                                           	mov	a3,(28,sp)
+60320068:	80 01                                           	mov	1,d0
+6032006a:	fc 81 20 00 32 60                               	mov	d0,(60320020 <dp_dumped>)
+60320070:	fc de 30 00 32 60                               	mov	1613889584,a2
+60320076:	f0 12                                           	mov	a0,(a2)
+60320078:	fc a1 e4 36 36 60                               	mov	(603636e4 <dp_s6+0x43308>),a1
+6032007e:	f8 36 04                                        	mov	a1,(4,a2)
+60320081:	fc ac dc 36 36 60                               	movhu	(603636dc <dp_s6+0x43300>),d0
+60320087:	f8 12 08                                        	mov	d0,(8,a2)
+6032008a:	fc a4 e0 36 36 60                               	mov	(603636e0 <dp_s6+0x43304>),d0
+60320090:	f8 12 14                                        	mov	d0,(20,a2)
+60320093:	00                                              	clr	d0
+60320094:	f8 12 0c                                        	mov	d0,(12,a2)
+60320097:	f8 12 10                                        	mov	d0,(16,a2)
+6032009a:	b5 00                                           	cmp	0,a1
+6032009c:	c8 0e                                           	beq	603200aa <.L1^B1>
+6032009e:	f8 01 04                                        	mov	(4,a1),d0
+603200a1:	f8 12 0c                                        	mov	d0,(12,a2)
+603200a4:	f8 01 08                                        	mov	(8,a1),d0
+603200a7:	f8 12 10                                        	mov	d0,(16,a2)
+
+603200aa <.L1^B1>:
+603200aa:	fc dc fc 02 32 60                               	mov	1613890300,a0
+603200b0:	fc dd 18 03 32 60                               	mov	1613890328,a1
+603200b6:	dd bc 06 5b 00 f0 24                            	call	608d0772 <fileif_wfopen>,[d2,d3,a2,a3],36
+603200bd:	b0 00                                           	cmp	0,a0
+603200bf:	c9 05                                           	bne	603200c4 <.L0^A_1>
+603200c1:	cc 89 00                                        	jmp	6032014a <.L8^B1>
+
+603200c4 <.L0^A_1>:
+603200c4:	fc 80 24 00 32 60                               	mov	a0,(60320024 <dp_fp_tmp>)
+603200ca:	fc dc 28 00 32 60                               	mov	1613889576,a0
+603200d0:	80 01                                           	mov	1,d0
+603200d2:	85 20                                           	mov	32,d1
+603200d4:	fc a1 24 00 32 60                               	mov	(60320024 <dp_fp_tmp>),a1
+603200da:	dd 76 01 5b 00 f0 18                            	call	608d0250 <fileif_fwrite>,[d2,d3,a2,a3],24
+603200e1:	fc a0 30 00 32 60                               	mov	(60320030 <dp_h_out>),a0
+603200e7:	b0 00                                           	cmp	0,a0
+603200e9:	c8 14                                           	beq	603200fd <.L2^B1>
+603200eb:	80 01                                           	mov	1,d0
+603200ed:	2d 00 02                                        	mov	512,d1
+603200f0:	fc a1 24 00 32 60                               	mov	(60320024 <dp_fp_tmp>),a1
+603200f6:	dd 5a 01 5b 00 f0 18                            	call	608d0250 <fileif_fwrite>,[d2,d3,a2,a3],24
+
+603200fd <.L2^B1>:
+603200fd:	fc a0 3c 00 32 60                               	mov	(6032003c <dp_h_h1>),a0
+60320103:	b0 00                                           	cmp	0,a0
+60320105:	c8 14                                           	beq	60320119 <.L3^B1>
+60320107:	80 01                                           	mov	1,d0
+60320109:	2d 00 02                                        	mov	512,d1
+6032010c:	fc a1 24 00 32 60                               	mov	(60320024 <dp_fp_tmp>),a1
+60320112:	dd 3e 01 5b 00 f0 18                            	call	608d0250 <fileif_fwrite>,[d2,d3,a2,a3],24
+
+60320119 <.L3^B1>:
+60320119:	fc a0 40 00 32 60                               	mov	(60320040 <dp_h_h2>),a0
+6032011f:	b0 00                                           	cmp	0,a0
+60320121:	c8 14                                           	beq	60320135 <.L4^B1>
+60320123:	80 01                                           	mov	1,d0
+60320125:	2d 00 02                                        	mov	512,d1
+60320128:	fc a1 24 00 32 60                               	mov	(60320024 <dp_fp_tmp>),a1
+6032012e:	dd 22 01 5b 00 f0 18                            	call	608d0250 <fileif_fwrite>,[d2,d3,a2,a3],24
+
+60320135 <.L4^B1>:
+60320135:	fc a0 24 00 32 60                               	mov	(60320024 <dp_fp_tmp>),a0
+6032013b:	dd 97 00 5b 00 b0 10                            	call	608d01d2 <fileif_fclose>,[d2,a2,a3],16
+60320142:	80 02                                           	mov	2,d0
+60320144:	fc 81 20 00 32 60                               	mov	d0,(60320020 <dp_dumped>)
+
+6032014a <.L8^B1>:
+6032014a:	58 00                                           	mov	(sp),d0
+6032014c:	59 04                                           	mov	(4,sp),d1
+6032014e:	5a 08                                           	mov	(8,sp),d2
+60320150:	5b 0c                                           	mov	(12,sp),d3
+60320152:	5c 10                                           	mov	(16,sp),a0
+60320154:	5d 14                                           	mov	(20,sp),a1
+60320156:	5e 18                                           	mov	(24,sp),a2
+60320158:	5f 1c                                           	mov	(28,sp),a3
+6032015a:	f8 fe 24                                        	add	36,sp
+
+6032015d <.L9^B1>:
+6032015d:	fc a1 e4 36 36 60                               	mov	(603636e4 <dp_s6+0x43308>),a1
+60320163:	dc 92 de 97 00                                  	jmp	60c9dff5 <exe_back>
+
+60320168 <dp_ic_hook>:
+60320168:	81                                              	mov	d0,d1
+60320169:	1d                                              	exthu	d1
+6032016a:	fa c9 d0 7f                                     	cmp	32720,d1
+6032016e:	c4 18                                           	bcs	60320186 <.L1^B2>
+60320170:	fa c9 d3 7f                                     	cmp	32723,d1
+60320174:	c6 12                                           	bcc	60320186 <.L1^B2>
+60320176:	fa c1 30 80                                     	add	-32720,d1
+6032017a:	55                                              	asl2	d1
+6032017b:	fc dc a8 02 32 60                               	mov	1613890216,a0
+60320181:	f1 64                                           	add	d1,a0
+60320183:	de 00 00                                        	retf	[],0
+
+60320186 <.L1^B2>:
+60320186:	81                                              	mov	d0,d1
+60320187:	1d                                              	exthu	d1
+60320188:	fc a0 0c 00 32 60                               	mov	(6032000c <dp_ic_next>),a0
+6032018e:	b0 00                                           	cmp	0,a0
+60320190:	c8 04                                           	beq	60320194 <.L2^B2>
+60320192:	f0 f4                                           	jmp	(a0)
+
+60320194 <.L2^B2>:
+60320194:	dc df 8e dc 00                                  	jmp	610e9073 <ic_get_nz>
+	...
+
+6032019a <dp_str_hook>:
+6032019a:	fa c8 80 7f                                     	cmp	32640,d0
+6032019e:	c4 4a                                           	bcs	603201e8 <.L1^B3>
+603201a0:	fa c8 87 7f                                     	cmp	32647,d0
+603201a4:	c6 44                                           	bcc	603201e8 <.L1^B3>
+603201a6:	fa c8 80 7f                                     	cmp	32640,d0
+603201aa:	c9 2b                                           	bne	603201d5 <.L3^B2>
+603201ac:	fc a5 20 00 32 60                               	mov	(60320020 <dp_dumped>),d1
+603201b2:	a5 02                                           	cmp	2,d1
+603201b4:	c9 0b                                           	bne	603201bf <.L4^B2>
+603201b6:	fc dc 52 03 32 60                               	mov	1613890386,a0
+603201bc:	df 80 08                                        	ret	[d2],8
+
+603201bf <.L4^B2>:
+603201bf:	a5 01                                           	cmp	1,d1
+603201c1:	c9 0b                                           	bne	603201cc <.L5^B1>
+603201c3:	fc dc 46 03 32 60                               	mov	1613890374,a0
+603201c9:	df 80 08                                        	ret	[d2],8
+
+603201cc <.L5^B1>:
+603201cc:	fc dc 38 03 32 60                               	mov	1613890360,a0
+603201d2:	df 80 08                                        	ret	[d2],8
+
+603201d5 <.L3^B2>:
+603201d5:	81                                              	mov	d0,d1
+603201d6:	fa c1 80 80                                     	add	-32640,d1
+603201da:	55                                              	asl2	d1
+603201db:	fc dc 1c 03 32 60                               	mov	1613890332,a0
+603201e1:	f1 64                                           	add	d1,a0
+603201e3:	f0 00                                           	mov	(a0),a0
+603201e5:	df 80 08                                        	ret	[d2],8
+
+603201e8 <.L1^B3>:
+603201e8:	fc a0 08 00 32 60                               	mov	(60320008 <dp_str_next>),a0
+603201ee:	b0 00                                           	cmp	0,a0
+603201f0:	c8 04                                           	beq	603201f4 <.L2^B3>
+603201f2:	f0 f4                                           	jmp	(a0)
+
+603201f4 <.L2^B3>:
+603201f4:	82                                              	mov	d0,d2
+603201f5:	dd 20 8f dc 00 00 00                            	call	610e9115 <str_lang>,[],0
+603201fc:	dc 08 8f dc 00                                  	jmp	610e9104 <str_back>
+	...
+
+60320202 <dp_spec_hook>:
+60320202:	5c 08                                           	mov	(8,sp),a0
+60320204:	70                                              	mov	(a0),d0
+60320205:	a0 08                                           	cmp	8,d0
+60320207:	c9 0c                                           	bne	60320213 <.L1^B4>
+60320209:	80 01                                           	mov	1,d0
+6032020b:	f8 53 09                                        	movbu	d0,(9,a3)
+6032020e:	dc e3 b1 e9 00                                  	jmp	611bb3f1 <cr_spec_back>
+
+60320213 <.L1^B4>:
+60320213:	fc a0 10 00 32 60                               	mov	(60320010 <dp_crg_next>),a0
+60320219:	b0 00                                           	cmp	0,a0
+6032021b:	c8 04                                           	beq	6032021f <.L2^B4>
+6032021d:	f0 f4                                           	jmp	(a0)
+
+6032021f <.L2^B4>:
+6032021f:	f8 53 09                                        	movbu	d0,(9,a3)
+60320222:	dc cf b1 e9 00                                  	jmp	611bb3f1 <cr_spec_back>
+	...
+
+60320228 <dp_gc269>:
+60320228:	47 08                                           	mov	a1,(8,sp)
+6032022a:	fc a2 1c 00 32 60                               	mov	(6032001c <dp_gc269_next>),a2
+60320230:	ba 00                                           	cmp	0,a2
+60320232:	c8 06                                           	beq	60320238 <.L2^B5>
+60320234:	f0 f2                                           	calls	(a2)
+60320236:	ca 0c                                           	bra	60320242 <.L3^B3>
+
+60320238 <.L2^B5>:
+60320238:	f0 08                                           	mov	(a0),a2
+6032023a:	f8 2a 0c                                        	mov	(12,a2),a2
+6032023d:	2c 0d 01                                        	mov	269,d0
+60320240:	f0 f2                                           	calls	(a2)
+
+60320242 <.L3^B3>:
+60320242:	5d 08                                           	mov	(8,sp),a1
+60320244:	75                                              	mov	(a1),d1
+60320245:	a5 08                                           	cmp	8,d1
+60320247:	c9 05                                           	bne	6032024c <.L9^B2>
+60320249:	85 01                                           	mov	1,d1
+6032024b:	65                                              	mov	d1,(a1)
+
+6032024c <.L9^B2>:
+6032024c:	df 00 0c                                        	ret	[],12
+	...
+
+60320250 <dp_sin_hook>:
+60320250:	fc a3 14 00 32 60                               	mov	(60320014 <dp_crs_next>),a3
+60320256:	bf 00                                           	cmp	0,a3
+60320258:	c8 04                                           	beq	6032025c <.L2^B6>
+6032025a:	f0 f7                                           	jmp	(a3)
+
+6032025c <.L2^B6>:
+6032025c:	47 0c                                           	mov	a1,(12,sp)
+6032025e:	93                                              	mov	a0,a3
+6032025f:	dc ad 0f d4 ff                                  	jmp	6006120c <cr_sin_back>
+
+60320264 <dp_sbuf_hook>:
+60320264:	fc a1 20 b9 2b a3                               	mov	(a32bb920 <DP_CR_BUF+0xffb7e6a0>),a1
+6032026a:	b7                                              	cmp	a1,a3
+6032026b:	c9 24                                           	bne	6032028f <.L1^B5>
+6032026d:	fc dd 80 d2 73 a3                               	mov	-1552690560,a1
+60320273:	fa 41 86 02                                     	movbu	(646,a1),d0
+60320277:	a0 08                                           	cmp	8,d0
+60320279:	c9 16                                           	bne	6032028f <.L1^B5>
+6032027b:	80 01                                           	mov	1,d0
+6032027d:	fa 51 86 02                                     	movbu	d0,(646,a1)
+60320281:	fc 51 24 6a 02 00                               	movbu	d0,(158244,a1)
+60320287:	f8 61 02                                        	movhu	(2,a1),d0
+6032028a:	28 0e                                           	add	14,d0
+6032028c:	f8 71 02                                        	movhu	d0,(2,a1)
+
+6032028f <.L1^B5>:
+6032028f:	fc a1 18 00 32 60                               	mov	(60320018 <dp_crb_next>),a1
+60320295:	b5 00                                           	cmp	0,a1
+60320297:	c8 04                                           	beq	6032029b <.L2^B7>
+60320299:	f0 f5                                           	jmp	(a1)
+
+6032029b <.L2^B7>:
+6032029b:	fc cf 80 d2 73 a3                               	mov	-1552690560,d3
+603202a1:	dc f4 0f d4 ff                                  	jmp	60061295 <cr_sbuf_back>
+	...
+
+603202a8 <dp_ic_ent>:
+603202a8:	b4                                              	cmp	a1,a0
+603202a9:	02 32 60                                        	movbu	d0,(6032 <DP_ASPECT_VAL+0x602a>)
+603202ac:	cc 02 32                                        	jmp	603234ae <dp_s6+0x30d2>
+603202af:	60                                              	mov	d0,(a0)
+603202b0:	e4                                              	add	d1,d0
+603202b1:	02 32 60                                        	movbu	d0,(6032 <DP_ASPECT_VAL+0x602a>)
+
+603202b4 <dp_d0>:
+603202b4:	0e 00 64                                        	movbu	d3,(6400 <DP_ASPECT_VAL+0x63f8>)
+603202b7:	00                                              	clr	d0
+603202b8:	4c                                              	inc	d3
+603202b9:	00                                              	clr	d0
+603202ba:	08                                              	clr	d2
+	...
+
+603202cc <dp_d1>:
+603202cc:	0e 00 2e                                        	movbu	d3,(2e00 <DP_ASPECT_VAL+0x2df8>)
+603202cf:	00                                              	clr	d0
+603202d0:	22 00                                           	add	0,a2
+603202d2:	08                                              	clr	d2
+	...
+
+603202e4 <dp_d2>:
+603202e4:	0e 00 a0                                        	movbu	d3,(a000 <DP_IC0+0x2030>)
+603202e7:	00                                              	clr	d0
+603202e8:	30 00 08                                        	mov	(800 <DP_ASPECT_VAL+0x7f8>),d0
+	...
+
+603202fc <dp_dump_path>:
+603202fc:	43 00                                           	mov	a0,(sp)
+603202fe:	3a 00 5c                                        	movhu	(5c00 <DP_ASPECT_VAL+0x5bf8>),d2
+60320301:	00                                              	clr	d0
+60320302:	44                                              	inc	d1
+60320303:	00                                              	clr	d0
+60320304:	49                                              	inc	a2
+60320305:	00                                              	clr	d0
+60320306:	50                                              	inc4	a0
+60320307:	00                                              	clr	d0
+60320308:	54                                              	asl2	d0
+60320309:	00                                              	clr	d0
+6032030a:	31 00 36                                        	mov	(3600 <DP_ASPECT_VAL+0x35f8>),d1
+6032030d:	00                                              	clr	d0
+6032030e:	2e 00 42                                        	mov	16896,d2
+60320311:	00                                              	clr	d0
+60320312:	49                                              	inc	a2
+60320313:	00                                              	clr	d0
+60320314:	4e 00                                           	mov	d3,(sp)
+	...
+
+60320318 <dp_dump_mode>:
+60320318:	77                                              	mov	(a3),d1
+60320319:	00                                              	clr	d0
+	...
+
+6032031c <dp_str_tab>:
+6032031c:	38 03 32                                        	movhu	(3203 <DP_ASPECT_VAL+0x31fb>),d0
+6032031f:	60                                              	mov	d0,(a0)
+60320320:	5c 03                                           	mov	(3,sp),a0
+60320322:	32 60 7a                                        	mov	(7a60 <DP_ASPECT_VAL+0x7a58>),d2
+60320325:	03 32 60                                        	movhu	d0,(6032 <DP_ASPECT_VAL+0x602a>)
+60320328:	98                                              	mov	a2,a0
+60320329:	03 32 60                                        	movhu	d0,(6032 <DP_ASPECT_VAL+0x602a>)
+6032032c:	ac                                              	cmp	d3,d0
+6032032d:	03 32 60                                        	movhu	d0,(6032 <DP_ASPECT_VAL+0x602a>)
+60320330:	c6 03                                           	bcc	60320333 <dp_str_tab+0x17>
+60320332:	32 60 dc                                        	mov	(dc60 <DP_IC0+0x5c90>),d2
+60320335:	03 32 60                                        	movhu	d0,(6032 <DP_ASPECT_VAL+0x602a>)
+
+60320338 <dp_s_wait>:
+60320338:	44                                              	inc	d1
+60320339:	00                                              	clr	d0
+6032033a:	3a 00 57                                        	movhu	(5700 <DP_ASPECT_VAL+0x56f8>),d2
+6032033d:	00                                              	clr	d0
+6032033e:	41                                              	inc	a0
+6032033f:	00                                              	clr	d0
+60320340:	49                                              	inc	a2
+60320341:	00                                              	clr	d0
+60320342:	54                                              	asl2	d0
+60320343:	00                                              	clr	d0
+	...
+
+60320346 <dp_s_err>:
+60320346:	44                                              	inc	d1
+60320347:	00                                              	clr	d0
+60320348:	3a 00 45                                        	movhu	(4500 <DP_ASPECT_VAL+0x44f8>),d2
+6032034b:	00                                              	clr	d0
+6032034c:	52                                              	inc4	a2
+6032034d:	00                                              	clr	d0
+6032034e:	52                                              	inc4	a2
+6032034f:	00                                              	clr	d0
+	...
+
+60320352 <dp_s_ok>:
+60320352:	44                                              	inc	d1
+60320353:	00                                              	clr	d0
+60320354:	3a 00 4f                                        	movhu	(4f00 <DP_ASPECT_VAL+0x4ef8>),d2
+60320357:	00                                              	clr	d0
+60320358:	4b 00                                           	mov	a2,(sp)
+	...
+
+6032035c <dp_s1>:
+6032035c:	48                                              	inc	d2
+6032035d:	00                                              	clr	d0
+6032035e:	61                                              	mov	d0,(a1)
+6032035f:	00                                              	clr	d0
+60320360:	6c                                              	mov	d3,(a0)
+60320361:	00                                              	clr	d0
+60320362:	66                                              	mov	d1,(a2)
+60320363:	00                                              	clr	d0
+60320364:	2d 00 46                                        	mov	17920,d1
+60320367:	00                                              	clr	d0
+60320368:	72                                              	mov	(a2),d0
+60320369:	00                                              	clr	d0
+6032036a:	61                                              	mov	d0,(a1)
+6032036b:	00                                              	clr	d0
+6032036c:	6d                                              	mov	d3,(a1)
+6032036d:	00                                              	clr	d0
+6032036e:	65                                              	mov	d1,(a1)
+6032036f:	00                                              	clr	d0
+60320370:	20 00                                           	add	0,a0
+60320372:	31 00 2f                                        	mov	(2f00 <DP_ASPECT_VAL+0x2ef8>),d1
+60320375:	00                                              	clr	d0
+60320376:	32 00 00                                        	mov	(0 <DP_NIC-0x3>),d2
+	...
+
+6032037a <dp_s2>:
+6032037a:	48                                              	inc	d2
+6032037b:	00                                              	clr	d0
+6032037c:	61                                              	mov	d0,(a1)
+6032037d:	00                                              	clr	d0
+6032037e:	6c                                              	mov	d3,(a0)
+6032037f:	00                                              	clr	d0
+60320380:	66                                              	mov	d1,(a2)
+60320381:	00                                              	clr	d0
+60320382:	2d 00 46                                        	mov	17920,d1
+60320385:	00                                              	clr	d0
+60320386:	72                                              	mov	(a2),d0
+60320387:	00                                              	clr	d0
+60320388:	61                                              	mov	d0,(a1)
+60320389:	00                                              	clr	d0
+6032038a:	6d                                              	mov	d3,(a1)
+6032038b:	00                                              	clr	d0
+6032038c:	65                                              	mov	d1,(a1)
+6032038d:	00                                              	clr	d0
+6032038e:	20 00                                           	add	0,a0
+60320390:	32 00 2f                                        	mov	(2f00 <DP_ASPECT_VAL+0x2ef8>),d2
+60320393:	00                                              	clr	d0
+60320394:	32 00 00                                        	mov	(0 <DP_NIC-0x3>),d2
+	...
+
+60320398 <dp_s3>:
+60320398:	57                                              	asl2	d3
+60320399:	00                                              	clr	d0
+6032039a:	68                                              	mov	d2,(a0)
+6032039b:	00                                              	clr	d0
+6032039c:	69                                              	mov	d2,(a1)
+6032039d:	00                                              	clr	d0
+6032039e:	74                                              	mov	(a0),d1
+6032039f:	00                                              	clr	d0
+603203a0:	65                                              	mov	d1,(a1)
+603203a1:	00                                              	clr	d0
+603203a2:	20 00                                           	add	0,a0
+603203a4:	47 00                                           	mov	a1,(sp)
+603203a6:	61                                              	mov	d0,(a1)
+603203a7:	00                                              	clr	d0
+603203a8:	70                                              	mov	(a0),d0
+603203a9:	00                                              	clr	d0
+	...
+
+603203ac <dp_s4>:
+603203ac:	53                                              	inc4	a3
+603203ad:	00                                              	clr	d0
+603203ae:	74                                              	mov	(a0),d1
+603203af:	00                                              	clr	d0
+603203b0:	69                                              	mov	d2,(a1)
+603203b1:	00                                              	clr	d0
+603203b2:	74                                              	mov	(a0),d1
+603203b3:	00                                              	clr	d0
+603203b4:	63                                              	mov	d0,(a3)
+603203b5:	00                                              	clr	d0
+603203b6:	68                                              	mov	d2,(a0)
+603203b7:	00                                              	clr	d0
+603203b8:	20 00                                           	add	0,a0
+603203ba:	52                                              	inc4	a2
+603203bb:	00                                              	clr	d0
+603203bc:	65                                              	mov	d1,(a1)
+603203bd:	00                                              	clr	d0
+603203be:	61                                              	mov	d0,(a1)
+603203bf:	00                                              	clr	d0
+603203c0:	64                                              	mov	d1,(a0)
+603203c1:	00                                              	clr	d0
+603203c2:	79                                              	mov	(a1),d2
+603203c3:	00                                              	clr	d0
+	...
+
+603203c6 <dp_s5>:
+603203c6:	52                                              	inc4	a2
+603203c7:	00                                              	clr	d0
+603203c8:	6f                                              	mov	d3,(a3)
+603203c9:	00                                              	clr	d0
+603203ca:	74                                              	mov	(a0),d1
+603203cb:	00                                              	clr	d0
+603203cc:	61                                              	mov	d0,(a1)
+603203cd:	00                                              	clr	d0
+603203ce:	74                                              	mov	(a0),d1
+603203cf:	00                                              	clr	d0
+603203d0:	65                                              	mov	d1,(a1)
+603203d1:	00                                              	clr	d0
+603203d2:	20 00                                           	add	0,a0
+603203d4:	39 00 30                                        	movhu	(3000 <DP_ASPECT_VAL+0x2ff8>),d1
+603203d7:	00                                              	clr	d0
+603203d8:	b0 00                                           	cmp	0,a0
+	...
+
+603203dc <dp_s6>:
+603203dc:	43 00                                           	mov	a0,(sp)
+603203de:	61                                              	mov	d0,(a1)
+603203df:	00                                              	clr	d0
+603203e0:	6e                                              	mov	d3,(a2)
+603203e1:	00                                              	clr	d0
+603203e2:	63                                              	mov	d0,(a3)
+603203e3:	00                                              	clr	d0
+603203e4:	65                                              	mov	d1,(a1)
+603203e5:	00                                              	clr	d0
+603203e6:	6c                                              	mov	d3,(a0)
+603203e7:	00                                              	clr	d0
+603203e8:	20 00                                           	add	0,a0
+603203ea:	48                                              	inc	d2
+603203eb:	00                                              	clr	d0
+603203ec:	61                                              	mov	d0,(a1)
+603203ed:	00                                              	clr	d0
+603203ee:	6c                                              	mov	d3,(a0)
+603203ef:	00                                              	clr	d0
+603203f0:	66                                              	mov	d1,(a2)
+603203f1:	00                                              	clr	d0
+	...

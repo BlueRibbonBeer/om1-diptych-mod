@@ -1,0 +1,10 @@
+/.zcode/
+__pycache__/
+*.py[cod]
+/out/
+/build/*
+!/build/e14p/
+/build/e14p/*
+# Retained v0.16 reference; the old probe source is no longer present.
+!/build/e14p/diptych.dis.txt
+/scratch/*.tar.*
