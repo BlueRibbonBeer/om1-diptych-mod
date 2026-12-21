@@ -28,17 +28,58 @@ This document records the **verified disassembled addresses** found inside `OM-1
 | `Format JPG422_ROTATE180` | `0x60641697` | String | Hardware/DSP image format enum string |
 | `Format YCC444_PLANE_ROTATE90` | `0x606416c3` | String | Hardware/DSP 90°-rotated YCC444 planar format string |
 
-## 2. E14P Route 1 v0.31
+## 2. E14P Route 1 v0.35
 
 Verified statically on the pinned main block by [route1_trace.py](../tools/route1_trace.py). This supersedes the earlier hypothesis about the v16 four-byte word `0x62b66d00`.
 
-- `0x603636e4` holds a pointer to the queue. At `0x60c9dfef` the new output is still in `a0`; the store to slot 0 is at `0x60c9dff7`. The cmd carries the actual queue pointer and count. The success path at `0x60c9e573` uses slots 0 and 1, then calls cleanup `0x60c9d917`. Do not retain live pointers across that boundary.
+### Controller success: metadata exchange, not a Bayer copy
+
+- `0x603636e4` holds a pointer to the queue. At `0x60c9dfef` the new output is still in `a0`; the store to slot 0 is at `0x60c9dff7`. The cmd carries the actual queue pointer and count.
+- On success, `u8(*0x603636e8) == 1` (`MES_PLAYSCALE_ON`) selects input `queue[2]` at `0x60c9e556`; otherwise `0x60c9e573` selects `queue[1]`. Both use output `queue[0]`. `0x60bb5b9d` skips a null input; otherwise `0x6042eacc` receives **input ID in d0** via vtable[1] and **output ID in d1** from output +16.
+- `0x6042eb0e` calls `0x603d18e5`. For IDs 1..232 with both shot pointers present, `0x603d193c/1945` cross-assign them through `0x603d19f4` (store at `0x603d1a44`). Then selector 6 (`0x605a3474 → 0x603d183e`, flags & 4) resolves both TAKE entry +24 addresses. If both exist, `0x603d1988` swaps their u16 values. The pointer writes precede this second check; do not assume atomicity. **The ID-to-shot association changes**: after a successful exchange the output ID resolves to the selected input's former shot record. This routine does not exchange the Bayer handles at +2 or copy pixels. The meaning of +24 is unknown.
+- `editDoneEditBuffer` (`0x60c9e58c`) precedes cleanup `0x60c9d917`. Its count-guarded loop starts at 1 (ON: 2), stops before 5, passes each processed handle to `0x60bb35e3`, clears its slot and decrements the count. It skips slot 0. `0x60c9e60e` **reloads** slot 0 and passes it in a1 to `0x60ca14a6` at `0x60c9e627`. This shows post-cleanup use, not a reference guarantee, final release time or permission to cache a pointer.
+
+### REC preparation: local ordering only
+
+- Worker `0x6054e344` receives a 276-byte packet via selectors `*0x60043292/94`. It calls `0x6054e55b` at `0x6054e3d6` **before** `0x60537e65` forwards it via `*0x60043298` if u32(packet +36) == 19, else `*0x600432a0`. Another caller prepares at `0x6054e44c` and forwards via `*0x600436d8`. These are selector addresses, not resolved queue identities.
+- The 4098 loop below starts at **+44**, not +40. At `0x6054e6d2`, if u16(shot +0x9302) & 0x10, four selected u16 values are halved and stored at shot +0x9256 + {0,6,2,4}; otherwise `0x6054e739` passes shot, current ID and mode to `0x6054e523`. Iteration ends at the common `0x6054edc1` path. This is shot processing, not evidence of pixel combination.
+- Separately, `0x6054bf23` uses packet +100 for the first Bayer lookup when u32(+176) is zero; nonzero bypasses that lookup. Neither +100 nor +40 is proven equal to `queue[0]`'s ID. No verified edge yet connects the request to this worker, this worker to development for 4098, or this loop to the success callback in time. Compare IDs **and** TAKE +20/+24 before and after exchange; a later shot pointer alone cannot reconstruct the input list.
 - State 4 calls `0x60c1acb5`; `0x60c1ad28` checks event 1268, logs `evTraCapMex_CombineBayer`, loads cmd +28/+32 and calls `0x60c1aa17`. That routine collects IDs from slots 0 through count via vtable[1] (`0x60bb59fc`, u32 +16). `0x60bb57a5`, `0x60bb5c09` and `0x60bb595a` clear, set and test **one byte** at +20. Its neighboring bytes are not a verified field.
 - `0x6042ee29` prepares a 148-byte request with IDs at +8..+24, u16 mode 4098 at +72 and u16 count at +124. It uses the queue selector at `0x6004320e` and calls `0x60408b72`. This is not the REC_IMAGE queue selector `0x6004328e`. The transition between these packets is still unknown.
 - REC mode 4098 at `0x6054e5d1` enters a loop over `packet + 40 + 4*i`, i = 1..u16(+224). `0x603d0d1a` checks 1 ≤ ID < 233, reads flags from `0x62a75c34 + 32*ID` and, only with bit mask 4 set, returns the shot record pointer at slot +20. **This is a different object from TakeBuff.** v0.31 samples these fixed slots as a correlation test, never the pointed-to records. A populated slot alone cannot prove the ID mapping.
 - E14P `rec_jpeg_make_image` at `0x60548c49` has create, parameter, run, result and release calls matching E146. Whether mode 4098 reaches it with addressable YCC is unverified. No format or stride inferred from enum strings.
 
-## 3. Earlier Phase-2b design hypothesis (not verified; DSP_MULTI_EXP_LV did not trigger)
+## 3. v0.36 observation protocol
+
+[Probe](../route1/probe36.s) · [Linker](../route1/probe36.ld) · [Decoder](../tools/parse_dipt36.py) · [CPU tests](../tests/test_route36_cpu.mjs). These are observation points, not verified pixel-write sites. The CPU tests simulate RAM, the original callback sequence and file I/O; v0.36 hardware evidence is pending.
+
+| Stage | Hook → resume | What is observed |
+|---|---|---|
+| `submit` | `0x60c9dfef` → `0x60c9dff5` | First count-2 submission. Output from `a0` before slot 0 is populated; sample the two inputs only. |
+| `success` | `0x60c9e53c` → `0x60c9e542` | Before the metadata exchange. Check the same controller, queue and handles, then sample the output. |
+| `clean` | `0x60c9e60e` → `0x60c9e614` | After cleanup, before forwarding slot 0. Recheck the output; never follow stale input handles. |
+
+Only the next `entryEXECUTE` attempts to flush the first observation, even if a stage was missed. Both callbacks are RAM-only. `state` is internal and distinct from the stored stage mask. Reboot discards an unflushed record. A failed write does not retry in this boot.
+
+### DIPT36.BIN layout
+
+560 bytes, little-endian. All offsets below are **decimal bytes**. Header at 0: `DIPT`, version `0x00240000`, size `560`, stage mask `1` (submit), `3` (+success) or `7` (+clean), each four bytes. Three 96-byte snapshots begin at 16, 112 and 208. Absent stages are zero-filled.
+
+| Within snapshot | Meaning |
+|---|---|
+| 0, 4, 8 | Queue pointer, count, `MES_PLAYSCALE` |
+| 12, 16, 20 | Output, first input, second input handle pointers |
+| 24, 28, 32 | Corresponding BufferIDs; input pointers and IDs are not collected at `clean` |
+| 36, 48, 60 | Fixed TAKE slots 3, 1, 2. Each triple: flags in low 16 bits and Bayer handle in high 16 bits, shot pointer (+20), zero-extended u16 (+24) |
+| 72, 76 | First 32 bits of the two Bank 0 allocation maps, only if pool checks passed |
+| 80, 84 | Reason, valid pixel mask (`3` for both inputs, `4` for output, `0` skipped) |
+| 88, 92 | Controller address, reserved zero |
+
+Reason `0` = sampled, `1` = queue/controller/identity mismatch, `2` = handle check failed, `3` = pool mismatch, `4` = TAKE or allocation mismatch, `5` = prior sample unavailable or output inactive. Read the stage mask first: a missing stage is not a successful zero-valued snapshot. TAKE triples are fixed-slot observations, not proof that a slot was live; check flags, ID and pool before interpreting them.
+
+Four 64-byte windows at offsets 304/368/432/496: input 1, input 2, success output, clean output. Each contains 32 bytes from each of two rows starting at block + `1932*8576 + 4096`. Under the v0.34 layout this is 20×2 samples. Unavailable windows are zero-filled. Interpret only valid windows. Compare success to clean, noting that cleared slots may hide an earlier exchange. Equal samples do not prove cache coherence, ownership, or ISP timing.
+
+## 4. Earlier Phase-2b design hypothesis (not verified; DSP_MULTI_EXP_LV did not trigger)
 
 1. **Reuse native `MultiExposure` / `DSP_MULTI_EXP_LV` buffer path** instead of allocating a custom 40 MB RAM buffer:
    - Shot `1/2`: capture full-sensor vertical 3:4 frame (`3888×5184`), keep its `AddrIn0` / RecView handle in `dp_left_id`.

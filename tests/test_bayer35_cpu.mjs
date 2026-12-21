@@ -1,0 +1,40 @@
+// Compare the linked freestanding MN10300 code with the host result on real RAW crops.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { R, SP, PC, resetCpu, step } from '../../om-emu/emu/src/core/cpu.mjs';
+import * as m from '../../om-emu/emu/src/core/mem.mjs';
+const read = path => readFileSync(new URL('../'+path, import.meta.url));
+const capture = read('om1test/DIPT34.BIN');
+const code = read('build/bayer35/test.bin');
+const expected = read('build/bayer35/patch.raw');
+const start = 0x60010000, stack = 0x60180000, done = 0x60008000;
+assert.equal(capture.length, 15784);
+assert.equal(capture.readUInt32LE(420), 4);
+assert.equal(expected.length, 7680);
+assert.match(read('build/bayer35/symbols.txt').toString(), /^60010000 T _test35\r?$/m);
+m.initMemory(2<<20);
+m.addRegion({base:0x60000000,kind:m.K_RAM,off:m.DRAM_OFF,size:2<<20});
+const view = (address,n) => Buffer.from(m.buf,m.DRAM_OFF+address-0x60000000,n);
+code.copy(view(start,code.length));
+const left = view(0x60100000,7680), right = view(0x60110000,7680);
+capture.copy(left,0,424,8104);
+capture.copy(right,0,8104);
+const out = view(0x60120000-16,7680+32);
+out.fill(0xa5);
+resetCpu(5000000);
+R[PC] = start;
+R[SP] = stack;
+m.st32(stack,done);
+let n=0, low=stack;
+while (R[PC] !== done) {
+  if (++n > 5000000) throw Error(`no return, PC ${R[PC].toString(16)}`);
+  step();
+  low = Math.min(low,R[SP]);
+}
+assert.equal(R[0],0);
+assert.equal(R[SP],stack);
+assert(left.equals(capture.subarray(424,8104)) && right.equals(capture.subarray(8104)));
+assert(out.subarray(0,16).every(x=>x===0xa5) && out.subarray(-16).every(x=>x===0xa5));
+const mismatch = expected.findIndex((x,i)=>x!==out[i+16]);
+assert.equal(mismatch,-1,'target and host differ at output byte '+mismatch);
+console.log(`[ok] MN10300 vs host: ${expected.length} identical bytes, ${n} steps, peak SP drop ${stack-low} B including harness`);

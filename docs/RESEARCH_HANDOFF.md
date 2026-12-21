@@ -1,14 +1,32 @@
 # OM-1 Half-Frame Diptych Mod — Research Handoff & Route Comparison
 
 Updated: 2026-12-21 | Target: **OM-1 II ported (`E14P`)** (base `E1431900-fs1-ccwheel-5p-crop.BIN`, `BASE = 0x60021020`)
-Status: **Route 1 active — v0.31 E14P probe built and CPU-tested, not yet tested on camera.** Route 2 paused (`v0.28` thumbnail DCT stitch verified on hardware). The v0.31 build starts from FS1 5p-crop, not the v0.29d IPC patch; use stock two-shot Multi-Exposure, not a Diptych menu entry.
 
-- Build: `python -I -B route1/build.py`. Check: `python -I -B tools/route1_trace.py`, `python -I -B tests/test_dipt31.py`, `node tests/test_route1_cpu.mjs` (sibling om-emu CPU, synthetic RAM and file I/O stubs).
-- First two-input `entryEXECUTE` per boot attempts to write `C:\DIPT31.BIN` (312 bytes, Slot 1, overwrites this filename). Copy it off the card before rebooting for another sample. Compare with `python -I -B tools/parse_dipt31.py sample1.BIN sample2.BIN`. No pixel data or picture generation in this probe.
+**Active: Route 1, v0.36 E14P observation build. Hardware confirmation pending.** The camera still performs stock Multi-Exposure. The offline stitch engine is not linked into the probe. No writable interval for the output has been verified.
+
+### Current handoff
+
+- [Test steps and build commands](../README.md) · [Three-stage protocol](PHASE2_ISP_MAP.md#3-v036-observation-protocol) · [Probe](../route1/probe36.s) · [Decoder](../tools/parse_dipt36.py)
+- Pinned base: `../om1-color-mod/out-fs1/E1431900-fs1-ccwheel-5p-crop.BIN`. Build with `python -I -B route1/build.py --check-only`, then `node tests/test_route36_cpu.mjs`. Omit `--check-only` to publish the versioned image in `out/route1/` and replace **`out/to-card/DCOLYMP/E1439999.BIN`**. These are local artifacts, not tracked source files.
+- v0.36 image SHA-256: `50cabee0364023c470e7b458245fd33188c2b6a754e2a3526cb439b45e9bd7bb`. Only the probe and three instruction sites change in the decoded main block. The 17 CPU scenarios use synthetic memory and file I/O stubs; they do not validate hardware ISP behavior.
+- Keep the camera on for two two-shot Multi-Exposure sequences (four shutters). The second submission writes the first pair's `DIPT36.BIN` to Slot 1 once. Preserve even incomplete captures. Run `python -I -B tools/parse_dipt36.py om1test/DIPT36.BIN`.
+
+### Evidence by version
+
+| Version | Evidence | Result and limit |
+|---|---|---|
+| 0.31 | Camera, 312 B | TAKE IDs 3/1/2 (output/left/right), flags 0x75/0x77/0x77. A shot pointer is not pixel data. |
+| 0.32 | Camera, 420 B | Bank 0 base `0xb8000000`, block `0x01ffec00`. Input blocks `0xb8000000`, `0xb9ffec00`; output `0xbbffd800` for this allocation. Do not assume a permanent assignment. |
+| 0.33 | Camera, 1144 B | Ten little-endian 12-bit codes per 16-byte group. Dark sample 254–256. The older 8040/8192-byte pitch candidates are superseded. |
+| 0.34 | Camera, 15784 B | Two 80×48 crops: pitch 8576 B, 768/768 group pads zero, 96/96 observed boundaries at byte 8352. This is not a full-frame CFA or active-area calibration. |
+| 0.35 | Offline | [C engine](../c_engine/bayer35.c): 5160×3360 synthetic output tested on host; real small crops match MN10300 execution. No in-camera stitching test. |
+| 0.36 | Offline + diagnostic image | Same 7680 output bytes; 902160 → 597788 simulated steps, 264 B peak SP drop including test harness. Not a camera timing measurement. |
+
+For older captures use `python -I -B tools/parse_dipt31.py om1test/DIPT34.BIN`. The 424-byte v0.34 fallback has no pixels. **v0.36 uses a separate decoder.**
 
 ---
 
-## 1. Confirmed Live-Hardware Milestones (`v0.3` → `v0.16`)
+## 1. Confirmed Live-Hardware Milestones (`v0.3` → `v0.28`)
 
 | Milestone | Status | Key Verified Facts |
 | --- | --- | --- |
@@ -59,7 +77,7 @@ Status: **Route 1 active — v0.31 E14P probe built and CPU-tested, not yet test
 - `scheap_free` (`om_free`): `0x60dcdb01 → 0x6002402f(a0 = ptr)` *(verified on camera!)*
 - `memcmp`: `0x6004b542(a0, a1, d0)`
 - Drive prefix for SD Slot 1: **`C:\`** (e.g. `C:\DCIM\100OMSYS\`)
-- JPEG codec note: no software `libjpeg` in `E14P`; WSL has `binutils-2.43` only (no `mn10300/am33` GCC). Hardware JPEG edit APIs:
+- JPEG codec note: no software `libjpeg` in `E14P`; the WSL cross-compiler is `/opt/mn10300/bin/mn10300-elf-gcc`. Hardware JPEG edit APIs:
   - `OlyApiEditImageOverlay`: singleton ptr `0x60360064`, vtable **`0x60e4a100`** — thin `OlyApi` (`0x60ae7806` / `0x60ae42ce`) IPC wrapper dispatching commands **`0x30a01..0x30a0b`**:
     - `[0] 0x60b6f01c`: `0x30a0b` | `[1] 0x60b6ecbb`: `0x30a04` | `[2] 0x60b6ebed`: `0x30a03` | `[3] 0x60b6eb18`: `0x30a02` | `[4] 0x60b6efb9`: `0x30a0a`
     - `[5] 0x60b6eaa8`: `0x30a01` | `[6] 0x60b6ee12`: `0x30a07` | `[7] 0x60b6ef58`: `0x30a09` | `[8] 0x60b6ee75`: `0x30a08` | `[9] 0x60b6ed1e`: `0x30a05`
@@ -67,53 +85,27 @@ Status: **Route 1 active — v0.31 E14P probe built and CPU-tested, not yet test
 
 ---
 
-## 3. Two Implementation Routes (Switchable Fallback)
+## 3. Active route and fallback
 
-### Route 1: Native ISP / YCC Zero-Copy Stitch
-- **Correction (v0.31)**: `TakeBuff + 0x14` is a byte (`set_handle_type`), **not a plane pointer**. Do not follow `0x62b66d00`. Trace `BufferID` at `+0x10` through `CombineBayer` and the subsequent development stage instead. Goal: rotate 90°, downscale to `2520×3360`, stitch with `120px` white gap onto `5160×3360` canvas, and let stock hardware encode JPEG + DCF write.
-- **Pros**: Fast, full hardware acceleration, seamless Live View freeze via `DispHandle` (`0x603636e0`).
-- **Cons**: Requires reversing multiple undocumented ISP/DMA tasks and exact pixel formats/strides; higher crash risk during iteration.
-- **Next step**: compare candidate TAKE slots with real handle IDs. Trace conversion from the 148-byte `api_rec.c` request to the separate REC packet. See [ISP map](PHASE2_ISP_MAP.md#2-e14p-route-1-v031).
+**Route 1 — Bayer first.** `TakeBuff +0x10` gives BufferID; `TakeBuff +0x14` is a byte, not a plane pointer. `TAKE[id] +2` is the Bayer handle when flags & 1; `TAKE[id] +20` is the shot record when flags & 4. See the [ISP map](PHASE2_ISP_MAP.md#2-e14p-route-1-v035). Native ISP development and JPEG/DCF storage remain goals. A full-size YCC surface has not been established.
 
-### Route 2: In-Camera SD Card `fileif_*` + JPEG Stitch (**Recommended for Stitching First**)
-- **Idea**: Keep original shooting completely stock (safe, zero chance of losing photos!). After capturing Shot #1 and Shot #2 (vertical 3:4, full sensor), read both JPGs from `C:\DCIM\100OMSYS\` via `fileif_wfopen`/`fileif_fread`, decode + rotate 90° (or already portrait!) + downscale + stitch with `120px` pure-white divider gap, encode & write a new diptych JPG back to `C:\DCIM\100OMSYS\` via `fileif_fwrite`.
-- **Pros**:
-  - Builds directly on **already hardware-verified `fileif_wfopen`/`fileif_fwrite`/`fileif_fclose`**.
-  - Zero risk of crashing ISP/DMA or losing original shots.
-  - Works cleanly independent of Multi-Exposure's pixel-blend `event 1268`.
-  - Can still later integrate Route 1's `DispHandle` (`0x603636e0`) for the Live View Shot #1 freeze overlay!
-- **Cons**: Slightly slower per stitch (SD read/write + JPEG codec); need to confirm either OM-1's native JPEG codec wrapper OR embed/link a compact C/ASM decoder-encoder (likely slower on MN10300 CPU — native codec preferred!).
-- **Next step if chosen**: Locate `fileif_fread` (`0x608cf219..0x608cf260`) + OM-1's native JPEG decode/encode or `EditResize`/`EditImageOverlay` entry, and prove **read → copy → write** on `C:\` in one flash.
+**Route 2 — paused.** v0.28 produced a 256×160 thumbnail-based stitch from manually supplied `LEFT.JPG` and `RIGHT.JPG`. The v0.29d IPC and v0.30 SOF experiments are not dependencies of v0.36. Historical output samples need not be present in a current `om1test/` directory.
 
----
+## 4. Current entry points
 
-## 4. Current Project Layout (`om1-diptych-mod/`)
-- [diptych.s](../diptych.s) / [diptych_e14p.ld](../diptych_e14p.ld) / [diptych_e143.ld](../diptych_e143.ld)
-- [build_diptych.py](../build_diptych.py) / [asm_diptych.sh](../asm_diptych.sh)
-- [generate_diptych_icons.py](../generate_diptych_icons.py) / [diptych_icons.json](../diptych_icons.json)
-- [PHASE2_ISP_MAP.md](./PHASE2_ISP_MAP.md)
-- [diptych_stitch.py](../tools/diptych_stitch.py) (PC reference stitcher)
-- Latest stable UI firmware: [E1431900-e14p-diptych-v06.BIN](../out/E1431900-e14p-diptych-v06.BIN)
-- Latest verified SD dumper: [E1431900-e14p-diptych-v16-dump.BIN](../out/E1431900-e14p-diptych-v16-dump.BIN)
-- **Latest hardware-verified real in-camera stitcher**: [E1431900-e14p-diptych-v28-dct-fast32k.BIN](../out/E1431900-e14p-diptych-v28-dct-fast32k.BIN) (`256×160`, `21,596 B` complete `FFD8..FFD9`, fast single-pass DCT-domain, requires `C:\LEFT.JPG` + `C:\RIGHT.JPG`)
-- Built but untested high-res SOF probe: [E1431900-e14p-diptych-v30-hires-probe.BIN](../out/E1431900-e14p-diptych-v30-hires-probe.BIN) (scans first 2 MB of Shot #2 for `SOF0`/`SOF2` → `C:\DIPT30.BIN`)
-- Verified real output sample: [DIPT_OUT.JPG](../om1test/DIPT_OUT.JPG)
+- Firmware: [build and publish](../route1/build.py), [linker](../route1/probe36.ld), [machine-code tests](../tests/test_route36_cpu.mjs).
+- Offline: [E14P trace](../tools/route1_trace.py), [C build](../c_engine/build_bayer35.sh), [target comparison](../tests/test_bayer35_cpu.mjs), [reference and preview](../tests/verify_bayer35.py).
+- Historical: [v0.34 probe](../route1/probe.s), [older decoder](../tools/parse_dipt31.py), [JPEG geometry reference](../tools/diptych_stitch.py). Do not run the old `build_diptych.py` to produce a Route 1 image.
 
----
+## 5. Resume after receiving DIPT36.BIN
 
-## 5. Resume Plan (Where to Pick Up Next)
-1. **Option A (Finish Route 2 — Lowest Effort)**:
-   - Disassemble `dcf_get_filename_from_index` (string @ `0x60a2a1b4`) and `dcf_get_dcfnum_test` (`0x60a2a507`) to read the last 2 real photo paths in `C:\DCIM\100OMSYS\` directly — **no more `fopen`/IPC hooks**.
-   - Re-enable the `Diptych 3:4` (`setting 269 == 8`) live gate using the camera's real setting getter (NOT `CR_BUF + 0x286`, which is `0` at runtime).
-   - Run `v0.30`'s `SOF0`/`SOF2` scanner (`C:\DIPT30.BIN`) to locate OM-1's larger embedded `PreviewImage` / main image offset for higher resolution.
-2. **Route 1 (selected; target `5160×3360`)**:
-   - Confirm BufferID → TAKE mapping; distinguish the Bayer job from any later YCC surfaces.
-   - Establish format, stride, allocation, lifetime and ISP rectangle support before attempting any pixel operations.
-   - Integrate `DispHandle` (`0x603636e0`) for Live View Shot #1 freeze overlay (shared with Route 2).
+1. Verify the stage mask **and** each reason code before interpreting pixels. A 560-byte file can still omit both callbacks. Check the selected input via `MES_PLAYSCALE`, and compare TAKE +20/+24 independently from +2.
+2. Compare allocation bits and CPU-visible samples before and after cleanup. Do not infer a safe write interval from an unchanged output or from a surviving handle. If the record is incomplete, localize the rejected check before changing any guard.
+3. Trace the missing link between the 148-byte `api_rec.c` request and the 276-byte REC packet, then establish actual ISP consumption, cache synchronization, active crop and processing budget before integrating the C engine. The RAW divider code does not guarantee pure white after development.
 
 ### Key Technical Gotchas to Remember
 - Stock E14P has **`0` `movm [...,exreg1]` (`cf f2`)** — always compile C with `-ffixed-r4 -ffixed-r5 -ffixed-r6 -ffixed-r7` (NO `-mam33`).
 - `scheap_alloc` (`0x60dcdb1f → 0x60023ffd`) Pool 2 hard limit is **`16,448 B`** (`0x4040`); requesting more returns `NULL`.
 - `fileif_wfopen` (`0x608d0772`) requires **UTF-16LE** paths & modes; `C:\` = SD Slot 1.
 - Zero C → OM-1 callbacks; pure C runs strictly on RAM buffers, pure ASM calls `fileif_*` and `om_malloc`/`om_free`.
-- Section 2 (`0x6070b400..0x60710000`) holds code + `5,260 B` tables/icons.
+- v0.36 uses the existing Section 1 load range; the old Section 2 menu/icon layout is not part of this probe.
