@@ -26,9 +26,9 @@ INPUT_SHA = '688e5f2e968cb50c6c1f81a7e0603c734d3a8c121eb87176a1f05e9093995c81'
 BODY_SHA = 'e3e43fbe68f1bd27124e513f304ecd63b6d145a4f1766697a09fd3934e49ec88'
 DAT_SRC = HERE / 'DIPTA53.DAT'
 
-BUILD = ROOT / 'build' / 'a53-v4'
-OUT_DIR = ROOT / 'out' / 'to-card-a53-v4'
-OUT_BIN = ROOT / 'out' / 'E1431900-e14p-diptych-a53-v4.BIN'
+BUILD = ROOT / 'build' / 'a53-v55'
+OUT_DIR = ROOT / 'out' / 'to-card-a53-v55'
+OUT_BIN = ROOT / 'out' / 'E1431900-e14p-diptych-a53-v55.BIN'
 CARD_BIN = OUT_DIR / 'DCOLYMP' / 'E1439999.BIN'
 CARD_DAT = OUT_DIR / 'DIPTYCH' / 'DIPTA53.DAT'
 
@@ -38,6 +38,12 @@ END2_ADDR = CFG['end2']
 END6_ADDR = 0x60045f1d
 
 FRAME_SITE_CALL = 0x61223b05
+LABEL_SITES = (0x611c6f24, 0x61220c07, 0x61220d42)
+GV_SITES = (
+    0x6121da75, 0x61223695, 0x61223d73, 0x61223ec2,
+    0x61224078, 0x6122451e, 0x61224a4e, 0x61224cdc,
+    0x61224ed5, 0x61226461, 0x61229dde, 0x61229f73,
+)
 W0_VA = 0x606c5340
 H0_VA = 0x606c54f0
 REC_TABLE_VA = 0x60f08690
@@ -57,7 +63,18 @@ IDWH8_TABLES = (
 SPLIT9_TABLES = (0x606c56a0, 0x606c56c4)
 
 BOOT_VA, BOOT_MAX = 0x60310b40, 0x60311590
-EXT_VA, EXT_MAX = 0x60f42000, 0x61030000
+EXT_VA, EXT_MAX = 0x60f42000, 0x61035000
+
+EXTRA_GC269_SITES = (
+    (0x611c3cee, bytes.fromhex('f0083df82a0c21102c0d01f0f2'),   bytes.fromhex('3d2110')),   # SetRec36 ucFrameType (13 B)
+    (0x611d33ba, bytes.fromhex('f0083ff82a0c231c9d2c0d01f0f2'), bytes.fromhex('3f231c9d')), # Range_frame_Moving #1 (14 B)
+    (0x611d9bc2, bytes.fromhex('f0083ff82a0c231c9d2c0d01f0f2'), bytes.fromhex('3f231c9d')), # Range_frame_Moving #2 (14 B)
+    (0x612173cf, bytes.fromhex('f0082a04f82a0cf1e92c0d01f0f2'), bytes.fromhex('2a04f1e9')), # ContShoot Af_Target #1 (14 B)
+    (0x61217a5e, bytes.fromhex('f008f1e9f82a0c2c0d01f0f2'),     bytes.fromhex('f1e9')),     # ContShoot Af_Target #2 (12 B)
+    (0x61217aec, bytes.fromhex('f0085d1cf82a0c2c0d01f0f2'),     bytes.fromhex('5d1c')),     # ContShoot Af_Target #3 (12 B)
+    (0x6127e30d, bytes.fromhex('f0083df82a0c2108082c0d01f0f2'), bytes.fromhex('3d210808')), # getNextAFTargetPosition ucType (14 B)
+)
+JT_TOUCH_SCALE = 0x60e81f94
 
 HOOKS = {
     'hook_ic':    (0x610e9069, 6, bytes.fromhex('811da500c906'), 'dp_ic_next'),
@@ -68,6 +85,10 @@ HOOKS = {
     'hook_clock':   (0x610f0ab8, 5, bytes.fromhex('fab48c01ac'), None),
     'hook_dp_img2': (0x60209455, 8, bytes.fromhex('5c045078aa00c827'), None),
     'hook_dp_lvl':  (0x602094e9, 5, bytes.fromhex('f82304f202'), None),
+    'hook_dp_th':   (0x601e9d88, 8, bytes.fromhex('938002cda442b010'), None),
+    'hook_dp_rv':   (0x60c0b624, 7, bytes.fromhex('fa00a001de0000'), None),
+    'hook_cz1':     (0x60c0439e, 5, bytes.fromhex('cdbbf18010'), 'dp_cz1_next'),
+    'hook_cz2':     (0x60c02eac, 5, bytes.fromhex('cdad068010'), 'dp_cz2_next'),
 }
 
 
@@ -199,9 +220,20 @@ $b/binutils/objdump -d dp.elf > dp.dis.txt
 $b/binutils/nm-new -n dp.elf > symbols.txt
 $b/binutils/readelf -Wr dp.elf > relocs.txt
 ''')
-    # Safety check: zero exreg1 (cf f2) instructions!
+    # Safety check: zero exreg1 (cf f2) instructions in code sections (skip dp_ic_ent..end data tables)
+    syms_tmp = fw.parse_symbols(BUILD / 'symbols.txt')
+    ic_ent_va = syms_tmp['dp_ic_ent']
     dis_txt = (BUILD / 'dp.dis.txt').read_text(encoding='utf-8')
-    require('cf f2' not in dis_txt and 'exreg1' not in dis_txt, 'Forbidden exreg1 instruction detected!')
+    for line in dis_txt.splitlines():
+        if 'cf f2' in line or 'exreg1' in line:
+            head = line.strip().split(':', 1)[0]
+            try:
+                va = int(head, 16)
+            except ValueError:
+                continue
+            if ic_ent_va <= va < BOOT_MAX:
+                continue  # data pointer table (dp_ic_ent / dp_str_tab / UTF-16LE strings)
+            raise SystemExit(f'ERROR: Forbidden exreg1 instruction detected at {line.strip()}')
     # Verify exact section layout
     sections = {}
     for line in (BUILD / 'sections.txt').read_text().splitlines():
@@ -257,9 +289,10 @@ def main():
         elif cur == hstock:
             struct.pack_into('<I', boot_bin, syms[next_sym] - BOOT_VA, 0)
             print(f'[ok] {hname:10s} @ {hva:#x}: stock')
-        elif cur[0] == 0xdc and cur[5] == 0xcb:
+        elif cur[0] == 0xdc and (hlen == 5 or cur[5] == 0xcb):
             rel = struct.unpack_from('<i', cur, 1)[0]
             tgt = (hva + rel) & 0xffffffff
+            require(fw.BASE <= tgt < fw.BASE + len(body), f'{hname} invalid chained target {tgt:#x}')
             struct.pack_into('<I', boot_bin, syms[next_sym] - BOOT_VA, tgt)
             print(f'[ok] {hname:10s} @ {hva:#x}: chained -> {tgt:#x}')
         else:
@@ -300,6 +333,28 @@ def main():
     struct.pack_into('<I', patched, syms['dp_gc269_next'] - fw.BASE, orig_gc269)
     print(f'[ok] Wrapped {len(CFG["gc269_sites"])} gc269_sites: {orig_gc269:#x} -> {dp_gc269_va:#x}')
 
+    # Wrap 7 previously unwrapped get_client()->get(269, &val) AF/Touch-AF sites -> dp_gc269
+    for va, expect, prefix in EXTRA_GC269_SITES:
+        off = va - fw.BASE
+        got = bytes(patched[off:off + len(expect)])
+        require(got == expect, f'EXTRA_GC269 mismatch @ {va:#x}: got {got.hex()}, expected {expect.hex()}')
+        call_va = va + len(prefix)
+        pad = len(expect) - len(prefix) - 7
+        require(pad >= 0, f'EXTRA_GC269 pad < 0 @ {va:#x}')
+        rep = prefix + b'\xdd' + struct.pack('<i', dp_gc269_va - call_va) + b'\x00\x0c' + b'\xcb' * pad
+        require(len(rep) == len(expect), f'EXTRA_GC269 len mismatch @ {va:#x}')
+        patched[off:off + len(expect)] = rep
+    print(f'[ok] Wrapped {len(EXTRA_GC269_SITES)} extra AF/Touch-AF gc269 sites -> {dp_gc269_va:#x}')
+
+    # Patch JT 0x60e81f94 slot 8 (0x60e81fb4): NOP -> 4:3 coordinate scaling (0x60bfd158)
+    jt_off = JT_TOUCH_SCALE - fw.BASE
+    jt_r1, = struct.unpack_from('<I', patched, jt_off + 4)
+    jt_r8, = struct.unpack_from('<I', patched, jt_off + 32)
+    require(jt_r1 == 0x60bfd158 and jt_r8 == 0x60bfd1f0,
+            f'Unexpected JT {JT_TOUCH_SCALE:#x}: r1={jt_r1:#x}, r8={jt_r8:#x}')
+    struct.pack_into('<I', patched, jt_off + 32, 0x60bfd158)
+    print(f'[ok] Patched JT {JT_TOUCH_SCALE:#x}[8]: 0x60bfd1f0 -> 0x60bfd158')
+
     # Redirect frame_site (0x61223b05) -> dp_gvf (chaining to existing cr_gvf)
     fs_off = FRAME_SITE_CALL - fw.BASE
     fs_bytes = bytes(patched[fs_off:fs_off + 7])
@@ -312,6 +367,42 @@ def main():
     struct.pack_into('<i', patched, fs_off + 1, dp_gvf_va - FRAME_SITE_CALL)
     print(f'[ok] Redirected frame_site @ {FRAME_SITE_CALL:#x}: {old_gvf_tgt:#x} -> {dp_gvf_va:#x}')
 
+    # Redirect 3 label_sites -> dp_gvl (chaining to existing cr_gvl)
+    dp_gvl_va = syms['dp_gvl']
+    old_gvl_tgt = 0
+    for l_va in LABEL_SITES:
+        l_off = l_va - fw.BASE
+        lb = bytes(patched[l_off:l_off + 7])
+        require(lb[0] == 0xdd and lb[5:7] == b'\xf0\x1c',
+                f'Unexpected label_site bytes at {l_va:#x}: {lb.hex()}')
+        rel = struct.unpack_from('<i', lb, 1)[0]
+        tgt = (l_va + rel) & 0xffffffff
+        if old_gvl_tgt == 0:
+            old_gvl_tgt = tgt
+        else:
+            require(old_gvl_tgt == tgt, f'Inconsistent label_site target at {l_va:#x}')
+        struct.pack_into('<i', patched, l_off + 1, dp_gvl_va - l_va)
+    struct.pack_into('<I', patched, syms['dp_gvl_next'] - fw.BASE, old_gvl_tgt)
+    print(f'[ok] Redirected {len(LABEL_SITES)} label_sites: {old_gvl_tgt:#x} -> {dp_gvl_va:#x}')
+
+    # Redirect 12 shooting-GUI gv_sites (incl. Touch-AF / AF-target reads) -> dp_gv (chaining to cr_gv)
+    dp_gv_va = syms['dp_gv']
+    old_gv_tgt = 0
+    for g_va in GV_SITES:
+        g_off = g_va - fw.BASE
+        gb = bytes(patched[g_off:g_off + 7])
+        require(gb[0] == 0xdd and gb[5:7] == b'\xf0\x1c',
+                f'Unexpected gv_site bytes at {g_va:#x}: {gb.hex()}')
+        rel = struct.unpack_from('<i', gb, 1)[0]
+        tgt = (g_va + rel) & 0xffffffff
+        if old_gv_tgt == 0:
+            old_gv_tgt = tgt
+        else:
+            require(old_gv_tgt == tgt, f'Inconsistent gv_site target at {g_va:#x}')
+        struct.pack_into('<i', patched, g_off + 1, dp_gv_va - g_va)
+    struct.pack_into('<I', patched, syms['dp_gv_next'] - fw.BASE, old_gv_tgt)
+    print(f'[ok] Redirected {len(GV_SITES)} gv_sites: {old_gv_tgt:#x} -> {dp_gv_va:#x}')
+
     # Promote row 8 from 7:5 (5184x3704) to full 4:3 (5184x3888)
     patch_row8_full43(patched)
 
@@ -322,6 +413,9 @@ def main():
         11: (2560, 1920),
         8:  (1600, 1200),
     }
+    # Use pure 100x76 [ ] [ ] symbol (0x7fd0) in SR_A, SR_B, and SCP ref table (zero clipping/text)
+    fw.DP_IC_SCP = fw.DP_IC_LARGE
+    fw.DP_IC_TOPBAR = fw.DP_IC_LARGE
     icons = json.loads((ROOT / 'diptych_icons.json').read_text(encoding='utf-8'))
     fw.patch_safe_rows(patched, CFG)
     ic_vas = fw.patch_aspect_menu(patched, CFG, icons)

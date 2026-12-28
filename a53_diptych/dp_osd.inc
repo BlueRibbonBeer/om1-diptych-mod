@@ -23,8 +23,21 @@
  .set DP_OV_DMABN,    32              /* ceil(256 / 64) << 3 */
  .set DP_OV_WORDS,    4608            /* (256 * 36 * 2) / 4 */
 
+ .set DP_PREV_W,      448
+ .set DP_PREV_H,      600
+ .set DP_PREV_STRIDE, 896             /* 448 * 2 B = 7 * 128 B */
+ .set DP_PREV_BYTES,  537600          /* 448 * 600 * 2 B */
+ .set DP_PREV_WORDS,  134400          /* 448 * 600 * 2 / 4 */
+ .set DP_PREV_DMALD,  56              /* (896 / 128) << 3 */
+ .set DP_PREV_DMABN,  56              /* ceil(448 / 64) << 3 */
+
+ .set DP_REV_BYTES,   786432          /* 768 * 512 * 2 B */
+ .set DP_REV_DMALD,   96              /* (1536 / 128) << 3 */
+ .set DP_REV_DMABN,   96              /* ceil(768 / 64) << 3 */
+
  /* Packed YUV422 macropixels: (Cr<<24)|(Y1<<16)|(Cb<<8)|Y0 */
  .set YUV_BG,         0x80188018      /* deep charcoal (Y=24) */
+ .set YUV_GRAY,       0x80408040      /* neutral matte gray (Y=64) */
  .set YUV_BORDER,     0x80908090      /* crisp neutral grey (Y=144) */
  .set YUV_WHITE,      0x80eb80eb      /* pure bright text (Y=235) */
  .set YUV_TRACK,      0x802c802c      /* bar track (Y=44) */
@@ -90,6 +103,18 @@ dp_commit_image:
  mov (CR_M44),d2
  cmp 1,d2                            /* never in Movie mode */
  beq .Lci_skip
+ mov (8,sp),d2
+ cmp 1,d2
+ beq 10f
+ mov (TH_PERMIT),d2                  /* TFT (ch=2) requires bit 0 */
+ and 1,d2
+ beq .Lci_skip
+ bra 11f
+10:
+ mov (TH_PERMIT),d2                  /* EVF (ch=1) requires bit 1 */
+ and 2,d2
+ beq .Lci_skip
+11:
  mov (4,sp),a0
  inc4 a0
  mov (12,a0),d2
@@ -111,11 +136,82 @@ dp_commit_image:
  beq .Lci_keep
  mov (DP_OV_SADR1_UC),a0
  cmp a0,d2
+ beq .Lci_keep
+ mov (DP_OV_SADR2_UC),a0
+ cmp a0,d2
  bne .Lci_skip
 .Lci_keep:
  or 16,d1                            /* keep IMG2 DMAEN bit 4 asserted */
 .Lci_skip:
  jmp dp_native_skip
+
+/* =========================================================================
+ * dp_yield_img2: synchronously restore the 12 non-SADR stock IMG2 regs,
+ * SPOS, and AREA3 right before stock MENU/shutter/RecView takes over IMG2.
+ * Preserves d0, d1, d3, a1, a2, a3 and reloads a0 = (4,sp) + 4!
+ * ========================================================================= */
+ .global dp_yield_img2
+ .balign 4
+dp_yield_img2:
+ add -28,sp
+ mov d0,(4,sp)
+ mov d1,(8,sp)
+ mov d3,(12,sp)
+ mov a1,(16,sp)
+ mov a2,(20,sp)
+ mov a3,(24,sp)
+
+ mov (36,sp),d0                      /* original (8,sp) = ch */
+ cmp 1,d0
+ beq 1f
+ cmp 2,d0
+ bne 3f
+1:
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a3                           /* VSC channel base */
+ mov dp_ov_reg_offs,a2
+ inc4 a2                             /* skip 0x394 (DMASADR) — stock writes it */
+ mov DP_OV_SAVED_UC,a1
+ inc4 a1
+ mov 12,d3
+2:
+ mov (a2),d2
+ mov a3,a0
+ add d2,a0
+ mov (a1),d0
+ mov d0,(a0)
+ inc4 a2
+ inc4 a1
+ add -1,d3
+ bne 2b
+ /* Restore SPOS bits 14:8 and AREA3 */
+ mov (0x3d8,a3),d2
+ and 0xffff80ff,d2
+ mov (DP_OV_SAV_SPOS_UC),d0
+ or d0,d2
+ mov d2,(0x3d8,a3)
+ mov (DP_OV_SAV_A3_UC),d0
+ mov d0,(0x440,a3)
+3:
+ clr d0
+ mov d0,(DP_OV_ON_UC)
+ mov d0,(DP_OV_CH_UC)
+ mov d0,(DP_OV_LAST_ST_UC)
+ mov d0,(DP_GRAY_DRAWN_UC)
+ mov -1,d0
+ mov d0,(DP_OV_LAST_PCT_UC)
+
+ mov (4,sp),d0
+ mov (8,sp),d1
+ mov (12,sp),d3
+ mov (16,sp),a1
+ mov (20,sp),a2
+ mov (24,sp),a3
+ add 28,sp
+ mov (4,sp),a0
+ inc4 a0
+ jmp dp_native_img2
 
 /* =========================================================================
  * dp_ov_is_ours: checks if channel d0 currently displays our IMG2 buffer.
@@ -138,6 +234,9 @@ dp_ov_is_ours:
  cmp d1,d0
  beq 2f
  mov (DP_OV_SADR1_UC),d1
+ cmp d1,d0
+ beq 2f
+ mov (DP_OV_SADR2_UC),d1
  cmp d1,d0
  bne 0f
 2:
@@ -164,13 +263,14 @@ dp_ov_restore_locked:
  mov (0x060,a3),d1
  cmp 0,d1
  beq 9f                              /* stopped panel: never touch */
- and 0x10,d1
- beq 9f
  mov (0x394,a3),d1
  mov (DP_OV_SADR0_UC),d2
  cmp d2,d1
  beq 2f
  mov (DP_OV_SADR1_UC),d2
+ cmp d2,d1
+ beq 2f
+ mov (DP_OV_SADR2_UC),d2
  cmp d2,d1
  bne 9f                              /* stock already took over IMG2 */
 2:
@@ -225,6 +325,7 @@ dp_ov_release:
  mov d0,(DP_OV_ON_UC)
  mov d0,(DP_OV_CH_UC)
  mov d0,(DP_OV_LAST_ST_UC)
+ mov d0,(DP_GRAY_DRAWN_UC)
  mov -1,d0
  mov d0,(DP_OV_LAST_PCT_UC)
 1:
@@ -266,6 +367,9 @@ dp_ov_publish:
  beq 2f
  mov (DP_OV_SADR1_UC),d2
  cmp d2,d1
+ beq 2f
+ mov (DP_OV_SADR2_UC),d2
+ cmp d2,d1
  bne .Lop_fail
 2:
  /* Publish SADR tags */
@@ -275,6 +379,9 @@ dp_ov_publish:
  mov DP_OV_BUF1_UC,d0
  lsr 4,d0
  mov d0,(DP_OV_SADR1_UC)
+ mov DP_PREV_BUF_UC,d0
+ lsr 4,d0
+ mov d0,(DP_OV_SADR2_UC)
 
  /* Switching channel while active? Restore old channel first */
  mov (DP_OV_ON_UC),d0
@@ -694,7 +801,81 @@ dp_ov_render:
  ret [d2,d3,a2,a3],24
 
 /* =========================================================================
+ * dp_gray_render(d0 = state, d1 = pct): render matte-gray right-half panel
+ * (320x426) with 2px white left-edge divider and centered 256x36 status card
+ * inside DP_PREV_BUF_UC.
+ * ========================================================================= */
+ .global dp_gray_render
+ .balign 4
+dp_gray_render:
+ mov d0,(4,sp)                       /* state */
+ mov d1,(8,sp)                       /* pct */
+
+ /* Paint full matte-gray canvas + 2px white left divider once per Shot 1 */
+ mov (DP_GRAY_DRAWN_UC),d0
+ cmp 0,d0
+ bne .Lgr_card
+ mov DP_PREV_BUF_UC,a0
+ mov YUV_GRAY,d0
+ mov DP_PREV_WORDS,d2
+1:
+ mov d0,(a0)
+ inc4 a0
+ add -1,d2
+ bne 1b
+ mov DP_PREV_BUF_UC,a0
+ mov YUV_WHITE,d0
+ mov DP_PREV_H,d2
+2:
+ mov d0,(a0)
+ add DP_PREV_STRIDE,a0
+ add -1,d2
+ bne 2b
+ mov 1,d0
+ mov d0,(DP_GRAY_DRAWN_UC)
+
+.Lgr_card:
+ /* Render 256x36 status card into scratch pill buffer */
+ mov (DP_OV_FLIP_UC),d0
+ xor 1,d0
+ mov d0,(DP_OV_FLIP_UC)
+ cmp 0,d0
+ beq 3f
+ mov DP_OV_BUF1_UC,a0
+ bra 4f
+3:
+ mov DP_OV_BUF0_UC,a0
+4:
+ mov a0,(12,sp)                      /* pill_buf_uc */
+ mov (4,sp),d0
+ mov (8,sp),d1
+ call dp_ov_render,[d2,d3,a2,a3],24
+
+ /* Blit 36 rows x 128 u32 words (512 B/row) centered at x=96, y=282 inside 448x600 */
+ mov (12,sp),a1                      /* src */
+ mov DP_PREV_BUF_UC,a2
+ add 252864,a2                       /* 282 * 896 + 96 * 2 */
+ mov 36,d3
+5:
+ mov 128,d2
+6:
+ mov (a1),d0
+ mov d0,(a2)
+ inc4 a1
+ inc4 a2
+ add -1,d2
+ bne 6b
+ add 384,a2                          /* 896 - 512 */
+ add -1,d3
+ bne 5b
+ ret [d2,d3,a2,a3],32
+
+/* =========================================================================
  * dp_ov_sync(d0 = state, d1 = pct): lazy update & publish to active VSC ch.
+ *   state == 4 && DP_PREV_READY_UC == 1 -> DP_SPLIT_ON_UC = 2
+ *       (Left = frozen Shot 1 IMG2, Right = live IMG1)
+ *   all other active states (1,2,3,4fb,5,6,7) -> DP_SPLIT_ON_UC = 1
+ *       (Left = live IMG1, Right = matte gray + centered card IMG2)
  * Releases overlay automatically if hidden, non-LV GUI, movie mode, or ch=0.
  * ========================================================================= */
  .global dp_ov_sync
@@ -714,43 +895,151 @@ dp_ov_sync:
  cmp 0,d0
  beq .Los_rel
  mov d0,(12,sp)                      /* ch */
+ cmp 1,d0
+ beq 10f
+ mov (TH_PERMIT),d0                  /* TFT (ch=2) requires bit 0 */
+ and 1,d0
+ beq .Los_rel
+ bra 11f
+10:
+ mov (TH_PERMIT),d0                  /* EVF (ch=1) requires bit 1 */
+ and 2,d0
+ beq .Los_rel
+11:
 
- /* Check if hardware is still showing our IMG2 and state/pct/ch unchanged */
+ /* Check full-screen stitched auto-review mode (DONE + prev + user RecView != 0) */
+ mov (4,sp),d0
+ cmp 6,d0
+ bne .Los_chk_shot2
+ mov (DP_DONE_PREV_UC),d0
+ cmp 1,d0
+ bne .Los_chk_shot2
+ mov (DP_RECVIEW_CFG_UC),d0
+ cmp 0,d0
+ beq .Los_chk_shot2
+
+ mov 1,d0
+ mov d0,(DP_SPLIT_ON_UC)
+ mov (12,sp),d0
  call dp_ov_is_ours,[],0
  cmp 1,d0
- bne .Los_draw
+ bne .Los_draw_rev
  mov (12,sp),d0
  mov (DP_OV_CH_UC),d1
  cmp d1,d0
- bne .Los_draw
+ bne .Los_draw_rev
+ mov (DP_OV_LAST_ST_UC),d0
+ cmp 6,d0
+ bne .Los_draw_rev
+ mov (DP_OV_LAST_PCT_UC),d0
+ cmp 201,d0
+ bne .Los_draw_rev
+ mov (12,sp),d0
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a0
+ mov (0x394,a0),d0
+ mov (DP_OV_SADR2_UC),d1
+ cmp d1,d0
+ beq .Los_ret
+
+.Los_draw_rev:
+ mov (12,sp),d0
+ call dp_review_publish,[d2,d3,a2,a3],48
+ cmp 1,d0
+ bne .Los_ret
+ mov 6,d0
+ mov d0,(DP_OV_LAST_ST_UC)
+ mov 201,d0                          /* sentinel for full-screen stitched review */
+ mov d0,(DP_OV_LAST_PCT_UC)
+ bra .Los_ret
+
+.Los_chk_shot2:
+ /* Check Shot 2 split-screen mode (state == 4 && preview ready) */
+ mov (4,sp),d0
+ cmp 4,d0
+ bne .Los_gray_mode
+ mov (DP_PREV_READY_UC),d0
+ cmp 1,d0
+ bne .Los_gray_mode
+
+ mov 2,d0
+ mov d0,(DP_SPLIT_ON_UC)
+ mov (12,sp),d0
+ call dp_ov_is_ours,[],0
+ cmp 1,d0
+ bne .Los_draw_split
+ mov (12,sp),d0
+ mov (DP_OV_CH_UC),d1
+ cmp d1,d0
+ bne .Los_draw_split
+ mov (DP_OV_LAST_ST_UC),d0
+ cmp 4,d0
+ bne .Los_draw_split
+ mov (DP_OV_LAST_PCT_UC),d0
+ cmp 200,d0
+ bne .Los_draw_split
+ /* Confirm hardware DMASADR actually points at DP_OV_SADR2_UC */
+ mov (12,sp),d0
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a0
+ mov (0x394,a0),d0
+ mov (DP_OV_SADR2_UC),d1
+ cmp d1,d0
+ beq .Los_ret
+
+.Los_draw_split:
+ mov (12,sp),d0
+ clr d1                              /* right_side = 0 (Shot 1 preview on LEFT) */
+ call dp_split_publish,[d2,d3,a2,a3],56
+ cmp 1,d0
+ bne .Los_ret
+ mov 4,d0
+ mov d0,(DP_OV_LAST_ST_UC)
+ mov 200,d0                          /* sentinel for Shot 2 left-half preview */
+ mov d0,(DP_OV_LAST_PCT_UC)
+ bra .Los_ret
+
+.Los_gray_mode:
+ mov 1,d0
+ mov d0,(DP_SPLIT_ON_UC)
+ mov (DP_GRAY_DRAWN_UC),d0
+ cmp 1,d0
+ bne .Los_draw_gray
+ mov (12,sp),d0
+ call dp_ov_is_ours,[],0
+ cmp 1,d0
+ bne .Los_draw_gray
+ mov (12,sp),d0
+ mov (DP_OV_CH_UC),d1
+ cmp d1,d0
+ bne .Los_draw_gray
  mov (4,sp),d0
  mov (DP_OV_LAST_ST_UC),d1
  cmp d1,d0
- bne .Los_draw
+ bne .Los_draw_gray
  mov (8,sp),d0
  mov (DP_OV_LAST_PCT_UC),d1
  cmp d1,d0
- bne .Los_draw
- bra .Los_ret
+ bne .Los_draw_gray
+ /* Confirm hardware DMASADR actually points at DP_OV_SADR2_UC */
+ mov (12,sp),d0
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a0
+ mov (0x394,a0),d0
+ mov (DP_OV_SADR2_UC),d1
+ cmp d1,d0
+ beq .Los_ret
 
-.Los_draw:
- mov (DP_OV_FLIP_UC),d0
- xor 1,d0
- mov d0,(DP_OV_FLIP_UC)
- cmp 0,d0
- beq 1f
- mov DP_OV_BUF1_UC,a0
- bra 2f
-1:
- mov DP_OV_BUF0_UC,a0
-2:
- mov a0,(16,sp)                      /* back buf_uc */
+.Los_draw_gray:
  mov (4,sp),d0
  mov (8,sp),d1
- call dp_ov_render,[d2,d3,a2,a3],24
+ call dp_gray_render,[d2,d3,a2,a3],32
  mov (12,sp),d0
- mov (16,sp),a0
- call dp_ov_publish,[d2,d3,a2,a3],32
+ mov 1,d1                            /* right_side = 1 (matte gray on RIGHT) */
+ call dp_split_publish,[d2,d3,a2,a3],56
  cmp 1,d0
  bne .Los_ret
  mov (4,sp),d0
@@ -760,9 +1049,687 @@ dp_ov_sync:
  bra .Los_ret
 
 .Los_rel:
+ mov (DP_DONE_PREV_UC),d0
+ cmp 0,d0
+ beq 1f
+ clr d0
+ mov d0,(DP_DONE_PREV_UC)
+ mov d0,(DP_DONE_TICKS_UC)
+ mov d0,(DP_GRAY_DRAWN_UC)
+1:
+ clr d0
+ mov d0,(DP_SPLIT_ON_UC)
  call dp_ov_release,[d2,d3,a2,a3],16
 .Los_ret:
  ret [d2,d3,a2,a3],24
+
+/* =========================================================================
+ * dp_split_badge: stamp compact "2/2" dark badge at bottom-left of 448x600
+ * DP_PREV_BUF_UC (x=12..59, y=568..587, stride=896 B).
+ * ========================================================================= */
+ .global dp_split_badge
+ .balign 4
+dp_split_badge:
+ /* Fill outer border (12,568,48x20) with YUV_BORDER, inner (14,569,44x18) with YUV_BG */
+ mov DP_PREV_BUF_UC,a0
+ mov 568,d0
+ mov DP_PREV_STRIDE,d1
+ mulu d1,d0
+ add d0,a0
+ add 24,a0                           /* x=12 -> 24 B */
+ mov YUV_BORDER,d0
+ mov 20,d3
+1:
+ mov a0,a2
+ mov 24,d2                           /* 48 px = 24 words */
+2:
+ mov d0,(a2); inc4 a2; add -1,d2; bne 2b
+ add DP_PREV_STRIDE,a0
+ add -1,d3
+ bne 1b
+
+ mov DP_PREV_BUF_UC,a0
+ mov 569,d0
+ mov DP_PREV_STRIDE,d1
+ mulu d1,d0
+ add d0,a0
+ add 28,a0                           /* x=14 -> 28 B */
+ mov YUV_BG,d0
+ mov 18,d3
+3:
+ mov a0,a2
+ mov 22,d2                           /* 44 px = 22 words */
+4:
+ mov d0,(a2); inc4 a2; add -1,d2; bne 4b
+ add DP_PREV_STRIDE,a0
+ add -1,d3
+ bne 3b
+
+ /* Stamp 3 glyphs: '2' (29), '/' (37), '2' (29) at x=18/30/42, y=571 (2x2 scaled) */
+ mov dp_badge_chars,a1
+ clr d3
+5:
+ mov d3,(4,sp)
+ movbu (d3,a1),d0
+ mov 7,d1
+ mulu d1,d0
+ mov dp_font5x7,a2
+ add d0,a2
+ mov DP_PREV_BUF_UC,a0
+ mov 571,d0
+ mov DP_PREV_STRIDE,d1
+ mulu d1,d0
+ add d0,a0
+ mov 12,d0
+ mulu d3,d0
+ add 18,d0
+ asl 1,d0                            /* (18 + 12*i) * 2 B */
+ add d0,a0
+ mov YUV_WHITE,d2
+ mov 7,d1
+ mov d1,(8,sp)
+6:
+ movbu (a2),d0
+ inc a2
+ mov a0,a3
+ add DP_PREV_STRIDE,a3
+ btst 16,d0; beq 60f; mov d2,(0,a0);  mov d2,(0,a3)
+60:
+ btst 8,d0;  beq 61f; mov d2,(4,a0);  mov d2,(4,a3)
+61:
+ btst 4,d0;  beq 62f; mov d2,(8,a0);  mov d2,(8,a3)
+62:
+ btst 2,d0;  beq 63f; mov d2,(12,a0); mov d2,(12,a3)
+63:
+ btst 1,d0;  beq 64f; mov d2,(16,a0); mov d2,(16,a3)
+64:
+ add DP_PREV_STRIDE * 2,a0
+ mov (8,sp),d0
+ add -1,d0
+ mov d0,(8,sp)
+ bne 6b
+ mov (4,sp),d3
+ inc d3
+ cmp 3,d3
+ bcs 5b
+ ret [d2,d3,a2,a3],24
+
+dp_badge_chars: .byte 29, 37, 29
+ .balign 4
+
+/* =========================================================================
+ * dp_split_publish(d0 = ch, d1 = right_side): display 320x426 panel on IMG2.
+ *   right_side == 0: left half (Shot 1 frozen preview in Shot 2 mode)
+ *   right_side == 1: right half (matte gray + card in Shot 1 / stitch mode)
+ * Atomically updates IMG1AREA1 inside ov_hold if IMG1 is already half-width.
+ * Returns d0 = 1 ok, 0 skipped/busy.
+ * ========================================================================= */
+ .global dp_split_publish
+ .balign 4
+dp_split_publish:
+ mov d0,(4,sp)                       /* ch */
+ mov d1,(32,sp)                      /* right_side (0=left, 1=right) */
+ clr d0
+ call LOCK,[d2],8
+ mov d0,(12,sp)                      /* saved irq mask */
+
+ mov (4,sp),d0
+ cmp 1,d0
+ beq 1f
+ cmp 2,d0
+ bne .Lspub_fail
+1:
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a3                           /* VSC channel base */
+ mov (0x060,a3),d1
+ cmp 0,d1
+ beq .Lspub_fail                     /* stopped panel */
+ and 0x10,d1
+ beq 2f
+ mov (0x394,a3),d1
+ mov (DP_OV_SADR0_UC),d2
+ cmp d2,d1
+ beq 2f
+ mov (DP_OV_SADR1_UC),d2
+ cmp d2,d1
+ beq 2f
+ mov (DP_OV_SADR2_UC),d2
+ cmp d2,d1
+ bne .Lspub_fail                    /* stock owns IMG2 */
+2:
+ mov DP_OV_BUF0_UC,d0
+ lsr 4,d0
+ mov d0,(DP_OV_SADR0_UC)
+ mov DP_OV_BUF1_UC,d0
+ lsr 4,d0
+ mov d0,(DP_OV_SADR1_UC)
+ mov DP_PREV_BUF_UC,d0
+ lsr 4,d0
+ mov d0,(DP_OV_SADR2_UC)
+
+ mov (DP_OV_ON_UC),d0
+ cmp 0,d0
+ beq 3f
+ mov (DP_OV_CH_UC),d0
+ mov (4,sp),d1
+ cmp d1,d0
+ beq 4f
+ call dp_ov_restore_locked,[d2,d3,a2,a3],16
+ mov (4,sp),d0
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a3
+3:
+ mov dp_ov_reg_offs,a2
+ mov DP_OV_SAVED_UC,a1
+ mov 13,d3
+31:
+ mov (a2),d1
+ mov a3,a0
+ add d1,a0
+ mov (a0),d2
+ mov d2,(a1)
+ inc4 a2
+ inc4 a1
+ add -1,d3
+ bne 31b
+ mov (0x3d8,a3),d1
+ and 0x7f00,d1
+ mov d1,(DP_OV_SAV_SPOS_UC)
+ mov (0x440,a3),d1
+ mov d1,(DP_OV_SAV_A3_UC)
+
+4:
+ mov (0x420,a3),d2
+ lsr 16,d2                           /* raw hstart */
+ mov d2,(36,sp)
+ mov (0x424,a3),d3
+ lsr 16,d3                           /* vstart */
+
+ mov (4,sp),d0
+ cmp 1,d0
+ beq 41f
+ /* TFT (ch=2, 900x600): exact 1:1 unscaled 448x600 @ (0,0) or (452,0) */
+ mov (32,sp),d0
+ cmp 0,d0
+ beq 40f
+ add 452,d2
+40:
+ asl 16,d2
+ or 448,d2
+ mov d2,(16,sp)                      /* AREA1 */
+ asl 16,d3
+ or 600,d3
+ mov d3,(20,sp)                      /* AREA2 */
+ mov 4096,d0
+ mov d0,(24,sp)                      /* RSZ2 = 1:1 bypass */
+ mov 4096,d0
+ mov d0,(28,sp)                      /* RSZ4 = 1:1 bypass */
+ bra 44f
+41:
+ /* EVF (ch=1, 1600x1200): 448x600 -> 798x1066 @ (0,66) or (802,66) */
+ mov (32,sp),d0
+ cmp 0,d0
+ beq 410f
+ add 802,d2
+410:
+ asl 16,d2
+ or 798,d2
+ mov d2,(16,sp)                      /* AREA1 */
+ mov 2297,d0
+ mov d0,(24,sp)                      /* RSZ2 */
+ mov (0x720,a3),d0
+ btst 0x01000000,d0
+ bne 42f
+ /* Two-field EVF */
+ add 33,d3
+ mov d3,(8,sp)                       /* AREA3 */
+ asl 16,d3
+ or 533,d3
+ mov d3,(20,sp)                      /* AREA2 */
+ mov 2296,d0
+ mov d0,(28,sp)                      /* RSZ4 */
+ bra 44f
+42:
+ add 66,d3
+ asl 16,d3
+ or 1066,d3
+ mov d3,(20,sp)                      /* AREA2 */
+ mov 2300,d0
+ mov d0,(28,sp)                      /* RSZ4 */
+
+44:
+ mov (4,sp),d0
+ clr d1
+ call ov_hold,[d2,d3],8
+
+ mov (4,sp),d0
+ cmp 1,d0
+ bne 45f
+ mov (0x720,a3),d0
+ btst 0x01000000,d0
+ bne 45f
+ mov (8,sp),d0
+ mov d0,(0x440,a3)                   /* two-field EVF IMG2AREA3 */
+45:
+ mov DP_PREV_BUF_UC,d0
+ lsr 4,d0
+ mov d0,(0x394,a3)                   /* IMG2DMASADR */
+ mov DP_PREV_DMALD,d0
+ mov d0,(0x3ac,a3)                   /* IMG2DMALD = 56 */
+ mov DP_PREV_DMABN,d0
+ mov d0,(0x3c4,a3)                   /* IMG2DMABN = 56 */
+ clr d0
+ mov d0,(0x404,a3)                   /* IMG2FMT = 0 (YC422) */
+ mov (16,sp),d0
+ mov d0,(0x438,a3)                   /* IMG2AREA1 */
+ mov (20,sp),d0
+ mov d0,(0x43c,a3)                   /* IMG2AREA2 */
+ mov (4,sp),d0
+ cmp 1,d0
+ bne 451f
+ mov 0x11,d0                         /* EVF: H+V scale */
+ bra 452f
+451:
+ clr d0                              /* TFT: 1:1 unscaled bypass */
+452:
+ mov d0,(0x504,a3)                   /* IMG2RSZ1 */
+ mov (24,sp),d0
+ mov d0,(0x508,a3)                   /* IMG2RSZ2 */
+ clr d0
+ mov d0,(0x50c,a3)                   /* IMG2RSZ3 = 0 */
+ mov (28,sp),d0
+ mov d0,(0x510,a3)                   /* IMG2RSZ4 */
+ clr d0
+ mov d0,(0x514,a3)                   /* IMG2RSZ5 = 0 */
+ mov d0,(0x518,a3)                   /* IMG2RSZ6 = 0 */
+ mov 0x100,d0
+ mov d0,(0x624,a3)                   /* IMG2PLANC = 0x100 */
+ mov (0x3d8,a3),d0
+ and 0xffff80ff,d0
+ mov d0,(0x3d8,a3)                   /* IMG2 SPOS = 0 */
+ mov (0x060,a3),d0
+ or 0x10,d0
+ mov d0,(0x060,a3)                   /* enable IMG2 bit 4 */
+
+ /* Atomically swap IMG1AREA1 (0x42c) if IMG1 is already half-width */
+ mov (0x42c,a3),d0
+ mov d0,d1
+ exthu d1
+ mov (4,sp),d0
+ cmp 1,d0
+ beq 46f
+ cmp 450,d1
+ bne 48f
+ mov (36,sp),d2
+ mov (32,sp),d0
+ cmp 0,d0
+ bne 47f
+ add 450,d2
+ bra 47f
+46:
+ cmp 800,d1
+ bne 48f
+ mov (36,sp),d2
+ mov (32,sp),d0
+ cmp 0,d0
+ bne 47f
+ add 800,d2
+47:
+ asl 16,d2
+ or d1,d2
+ mov d2,(0x42c,a3)
+48:
+ mov (4,sp),d0
+ mov 1,d1
+ call ov_hold,[d2,d3],8
+
+ mov (4,sp),d0
+ mov d0,(DP_OV_CH_UC)
+ mov 1,d0
+ mov d0,(DP_OV_ON_UC)
+ mov (12,sp),d0
+ call UNLOCK,[d2],8
+ mov 1,d0
+ ret [d2,d3,a2,a3],56
+
+.Lspub_fail:
+ mov (12,sp),d0
+ call UNLOCK,[d2],8
+ clr d0
+ ret [d2,d3,a2,a3],56
+
+/* =========================================================================
+ * dp_review_publish(d0 = ch): display 448x300 stitched diptych full-screen
+ * on IMG2 (TFT 900x600 @ 0,0; EVF 1600x1066 @ 0,66).
+ * Returns d0 = 1 ok, 0 skipped/busy.
+ * ========================================================================= */
+ .global dp_review_publish
+ .balign 4
+dp_review_publish:
+ mov d0,(4,sp)                       /* ch */
+ clr d0
+ call LOCK,[d2],8
+ mov d0,(12,sp)                      /* saved irq mask */
+
+ mov (4,sp),d0
+ cmp 1,d0
+ beq 1f
+ cmp 2,d0
+ bne .Lrp_fail
+1:
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a3                           /* VSC channel base */
+ mov (0x060,a3),d1
+ cmp 0,d1
+ beq .Lrp_fail                       /* stopped panel */
+ and 0x10,d1
+ beq 2f
+ mov (0x394,a3),d1
+ mov (DP_OV_SADR0_UC),d2
+ cmp d2,d1
+ beq 2f
+ mov (DP_OV_SADR1_UC),d2
+ cmp d2,d1
+ beq 2f
+ mov (DP_OV_SADR2_UC),d2
+ cmp d2,d1
+ bne .Lrp_fail                       /* stock owns IMG2 */
+2:
+ mov DP_OV_BUF0_UC,d0
+ lsr 4,d0
+ mov d0,(DP_OV_SADR0_UC)
+ mov DP_OV_BUF1_UC,d0
+ lsr 4,d0
+ mov d0,(DP_OV_SADR1_UC)
+ mov DP_PREV_BUF_UC,d0
+ lsr 4,d0
+ mov d0,(DP_OV_SADR2_UC)
+
+ mov (DP_OV_ON_UC),d0
+ cmp 0,d0
+ beq 3f
+ mov (DP_OV_CH_UC),d0
+ mov (4,sp),d1
+ cmp d1,d0
+ beq 4f
+ call dp_ov_restore_locked,[d2,d3,a2,a3],16
+ mov (4,sp),d0
+ asl 15,d0
+ add 0x9bb80000,d0
+ mov d0,a3
+3:
+ mov dp_ov_reg_offs,a2
+ mov DP_OV_SAVED_UC,a1
+ mov 13,d3
+31:
+ mov (a2),d1
+ mov a3,a0
+ add d1,a0
+ mov (a0),d2
+ mov d2,(a1)
+ inc4 a2
+ inc4 a1
+ add -1,d3
+ bne 31b
+ mov (0x3d8,a3),d1
+ and 0x7f00,d1
+ mov d1,(DP_OV_SAV_SPOS_UC)
+ mov (0x440,a3),d1
+ mov d1,(DP_OV_SAV_A3_UC)
+
+4:
+ mov (0x420,a3),d2
+ lsr 16,d2                           /* hstart */
+ mov (0x424,a3),d3
+ lsr 16,d3                           /* vstart */
+
+ mov (4,sp),d0
+ cmp 1,d0
+ beq 41f
+ /* TFT (ch=2, 900x600): 768x512 -> full-screen 900x600 @ (0,0) */
+ asl 16,d2
+ or 900,d2
+ mov d2,(16,sp)                      /* AREA1 */
+ asl 16,d3
+ or 600,d3
+ mov d3,(20,sp)                      /* AREA2 */
+ mov 3494,d0
+ mov d0,(24,sp)                      /* RSZ2 */
+ mov 3488,d0
+ mov d0,(28,sp)                      /* RSZ4 */
+ bra 44f
+41:
+ /* EVF (ch=1, 1600x1200): 768x512 -> 3:2 letterboxed 1600x1066 @ (0,66) */
+ asl 16,d2
+ or 1600,d2
+ mov d2,(16,sp)                      /* AREA1 */
+ mov 1964,d0
+ mov d0,(24,sp)                      /* RSZ2 */
+ mov (0x720,a3),d0
+ btst 0x01000000,d0
+ bne 42f
+ /* Two-field EVF */
+ add 33,d3
+ mov d3,(8,sp)                       /* AREA3 */
+ asl 16,d3
+ or 533,d3
+ mov d3,(20,sp)                      /* AREA2 */
+ mov 1956,d0
+ mov d0,(28,sp)                      /* RSZ4 */
+ bra 44f
+42:
+ add 66,d3
+ asl 16,d3
+ or 1066,d3
+ mov d3,(20,sp)                      /* AREA2 */
+ mov 1960,d0
+ mov d0,(28,sp)                      /* RSZ4 */
+
+44:
+ mov (4,sp),d0
+ clr d1
+ call ov_hold,[d2,d3],8
+
+ mov (4,sp),d0
+ cmp 1,d0
+ bne 45f
+ mov (0x720,a3),d0
+ btst 0x01000000,d0
+ bne 45f
+ mov (8,sp),d0
+ mov d0,(0x440,a3)                   /* two-field EVF IMG2AREA3 */
+45:
+ mov DP_PREV_BUF_UC,d0
+ lsr 4,d0
+ mov d0,(0x394,a3)                   /* IMG2DMASADR */
+ mov DP_REV_DMALD,d0
+ mov d0,(0x3ac,a3)                   /* IMG2DMALD = 96 */
+ mov DP_REV_DMABN,d0
+ mov d0,(0x3c4,a3)                   /* IMG2DMABN = 96 */
+ clr d0
+ mov d0,(0x404,a3)                   /* IMG2FMT = 0 (YC422) */
+ mov (16,sp),d0
+ mov d0,(0x438,a3)                   /* IMG2AREA1 */
+ mov (20,sp),d0
+ mov d0,(0x43c,a3)                   /* IMG2AREA2 */
+ mov 0x11,d0
+ mov d0,(0x504,a3)                   /* IMG2RSZ1 = H+V scale */
+ mov (24,sp),d0
+ mov d0,(0x508,a3)                   /* IMG2RSZ2 */
+ clr d0
+ mov d0,(0x50c,a3)                   /* IMG2RSZ3 = 0 */
+ mov (28,sp),d0
+ mov d0,(0x510,a3)                   /* IMG2RSZ4 */
+ clr d0
+ mov d0,(0x514,a3)                   /* IMG2RSZ5 = 0 */
+ mov d0,(0x518,a3)                   /* IMG2RSZ6 = 0 */
+ mov 0x100,d0
+ mov d0,(0x624,a3)                   /* IMG2PLANC = 0x100 */
+ mov (0x3d8,a3),d0
+ and 0xffff80ff,d0
+ mov d0,(0x3d8,a3)                   /* IMG2 SPOS = 0 */
+ mov (0x060,a3),d0
+ or 0x10,d0
+ mov d0,(0x060,a3)                   /* enable IMG2 bit 4 */
+
+ mov (4,sp),d0
+ mov 1,d1
+ call ov_hold,[d2,d3],8
+
+ mov (4,sp),d0
+ mov d0,(DP_OV_CH_UC)
+ mov 1,d0
+ mov d0,(DP_OV_ON_UC)
+ mov (12,sp),d0
+ call UNLOCK,[d2],8
+ mov 1,d0
+ ret [d2,d3,a2,a3],48
+
+.Lrp_fail:
+ mov (12,sp),d0
+ call UNLOCK,[d2],8
+ clr d0
+ ret [d2,d3,a2,a3],48
+
+/* =========================================================================
+ * dp_th_split: entered from dp_th_tramp inside 0x601e9d88's frame [d2,d3,a2,a3],76.
+ * Copies 224 B TH request onto stack, crops optical-center 3:4, and places
+ * Live View on:
+ *   mode 1 (Shot 1 / stitch): LEFT half  (TFT 450x600 @ 0,0;   EVF 800x1066 @ 0,66)
+ *   mode 2 (Shot 2):          RIGHT half (TFT 450x600 @ 450,0; EVF 800x1066 @ 800,66)
+ * ========================================================================= */
+ .global dp_th_split
+ .balign 4
+dp_th_split:
+ mov (GUI_STATE),d0
+ cmp 0x0108,d0
+ bne .Lts_orig
+ mov (CR_M44),d0
+ cmp 1,d0
+ beq .Lts_orig
+ /* Race-free LV entry: when DP_SPLIT_ON_UC == 0, require DP_DAT_OK_UC == 1 */
+ mov (DP_SPLIT_ON_UC),d0
+ cmp 0,d0
+ bne 10f
+ mov (DP_DAT_OK_UC),d0
+ cmp 1,d0
+ bne .Lts_orig
+10:
+ mov (16,a0),d0                      /* resize == 0 */
+ cmp 0,d0
+ bne .Lts_orig
+ mov (12,a0),d0                      /* layer_format == 1 (YC422 LV) */
+ cmp 1,d0
+ bne .Lts_orig
+ mov (0,a0),d0                       /* device_type: 1=TFT, 2=EVF */
+ cmp 1,d0
+ beq 1f
+ cmp 2,d0
+ bne .Lts_orig
+1:
+ mov (0,a0),d1
+ mov (TH_PERMIT),d0
+ and d1,d0
+ beq .Lts_orig
+ movhu (48,a0),d0                    /* from_target.hw */
+ cmp 160,d0
+ bcs .Lts_orig
+ movhu (50,a0),d0                    /* from_target.vw */
+ cmp 120,d0
+ bcs .Lts_orig
+ movhu (52,a0),d0                    /* to_target.hw */
+ cmp 320,d0
+ bcs .Lts_orig
+ movhu (54,a0),d0                    /* to_target.vw */
+ cmp 240,d0
+ bcs .Lts_orig
+
+ /* Clone 224 B request to stack-local buffer (sp+4..sp+227) */
+ add -228,sp
+ mov sp,a1
+ inc4 a1
+ mov 56,d1
+2:
+ mov (a0),d0
+ mov d0,(a1)
+ inc4 a0
+ inc4 a1
+ add -1,d1
+ bne 2b
+
+ /* Exact optical-center 3:4 crop: crop_w = ((sh * 3) >> 2) & ~1 */
+ movhu (44,sp),d2                    /* fx = from_coordinate.x */
+ movhu (52,sp),d3                    /* sw = from_target.hw */
+ movhu (54,sp),d0                    /* sh = from_target.vw */
+ mov d0,d1
+ add d1,d0
+ add d1,d0                           /* sh * 3 */
+ lsr 2,d0
+ and -2,d0                           /* crop_w */
+ cmp 64,d0
+ bcs 3f
+ cmp d3,d0
+ bcc 3f
+ mov d3,d1
+ sub d0,d1
+ lsr 1,d1
+ add d2,d1
+ and -2,d1                           /* crop_x = (fx + (sw - crop_w)/2) & ~1 */
+ movhu d1,(44,sp)                    /* from_coordinate.x */
+ movhu d0,(52,sp)                    /* from_target.hw */
+3:
+ /* Compute effective split mode: d1 = 1 (left live) or 2 (right live) */
+ mov (DP_SPLIT_ON_UC),d1
+ cmp 0,d1
+ bne 32f
+ mov (DP_HAVE_LEFT_UC),d0
+ cmp 1,d0
+ bne 31f
+ mov (DP_PREV_READY_UC),d0
+ cmp 1,d0
+ bne 31f
+ mov 2,d1
+ bra 32f
+31:
+ mov 1,d1
+32:
+ mov (4,sp),d0                       /* device_type */
+ cmp 2,d0
+ beq 4f
+ /* TFT 900x600: to_target={450,600}, to_coordinate={x,0} */
+ mov 450,d0; movhu d0,(56,sp)
+ mov 600,d0; movhu d0,(58,sp)
+ clr d0
+ cmp 2,d1
+ bne 33f
+ mov 450,d0
+33:
+ movhu d0,(60,sp)
+ clr d0;     movhu d0,(62,sp)
+ bra 5f
+4:
+ /* EVF 1600x1200: to_target={800,1066}, to_coordinate={x,66} */
+ mov 800,d0;  movhu d0,(56,sp)
+ mov 1066,d0; movhu d0,(58,sp)
+ clr d0
+ cmp 2,d1
+ bne 43f
+ mov 800,d0
+43:
+ movhu d0,(60,sp)
+ mov 66,d0;   movhu d0,(62,sp)
+5:
+ mov sp,a0
+ inc4 a0
+ call dp_th_orig,[d2,d3,a2,a3],76
+ add 228,sp
+ ret [d2,d3,a2,a3],76
+
+.Lts_orig:
+ jmp dp_th_orig
 
 /* =========================================================================
  * Tables, Font (5x7 row-major, 7 bytes/glyph), Strings & Double Buffers
@@ -778,6 +1745,8 @@ dp_ov_last_st:  .long 0
 dp_ov_last_pct: .long -1
 dp_ov_sav_spos: .long 0
 dp_ov_sav_a3:   .long 0
+ .global dp_gray_drawn
+dp_gray_drawn:  .long 0
 dp_ov_saved:    .space 52
 
  .set DP_OV_FLIP_UC,     dp_ov_flip+0x40000000
@@ -785,6 +1754,7 @@ dp_ov_saved:    .space 52
  .set DP_OV_LAST_PCT_UC, dp_ov_last_pct+0x40000000
  .set DP_OV_SAV_SPOS_UC, dp_ov_sav_spos+0x40000000
  .set DP_OV_SAV_A3_UC,   dp_ov_sav_a3+0x40000000
+ .set DP_GRAY_DRAWN_UC,  dp_gray_drawn+0x40000000
  .set DP_OV_SAVED_UC,    dp_ov_saved+0x40000000
 
 dp_ov_pct_str:  .space 8
@@ -847,6 +1817,10 @@ dp_ov_buf0:     .space 18432
  .balign 128
  .global dp_ov_buf1
 dp_ov_buf1:     .space 18432
- .set DP_OV_BUF0_UC, dp_ov_buf0+0x40000000
- .set DP_OV_BUF1_UC, dp_ov_buf1+0x40000000
+ .balign 128
+ .global dp_prev_buf
+dp_prev_buf:    .space 786432
+ .set DP_OV_BUF0_UC,  dp_ov_buf0+0x40000000
+ .set DP_OV_BUF1_UC,  dp_ov_buf1+0x40000000
+ .set DP_PREV_BUF_UC, dp_prev_buf+0x40000000
  .balign 4

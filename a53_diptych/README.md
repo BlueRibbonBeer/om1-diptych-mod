@@ -1,6 +1,12 @@
-# OM-1 II Ported (`E14P`) Half-Frame Diptych Mod — A53 + PlayDB/DCF Edition (`v4.0` 真机已验证)
+# OM-1 II Ported (`E14P`) Half-Frame Diptych Mod — A53 + PlayDB/DCF Edition (`v5.5` 真机已验证)
 
-本目录是当前活跃的主路线实现，彻底取代历史 `route1/` 方案（“2.6 KB 夹缝 + 软编预览 + `D66T.BIN` + 多重曝光触发”）。基于 `om1-color-mod` 的 E14P FS1 5p-crop 基线构建，实现**两次普通快门自动合成真全尺寸 `5184×3456` Q94 双联画**、**模式预热**与**非破坏性硬件 `IMG2` 状态/进度条**。
+本目录是当前活跃的主路线实现，彻底取代历史 `route1/` 方案（“2.6 KB 夹缝 + 软编预览 + `D66T.BIN` + 多重曝光触发”）。基于 `om1-color-mod` 的 E14P FS1 5p-crop 基线构建，实现：
+
+- **两次普通快门自动合成真全尺寸 `5184×3456` Q94 双联画**（原图保留、PlayDB 增量注册直接进相册查看）
+- **Tier-2 硬件双半屏取景预览**：拍第 1 张前左半实时取景 / 右半哑光灰面板；拍完第 1 张后左半 `448×600` 1:1 定格第 1 张高清预览 / 右半实时取景
+- **合成完取景层高清自动回看**：屏蔽单张原厂 RecView，第 2 张合成完毕后在 `IMG2` 叠加层展示 `768×512` 4×4 抗锯齿合成预览（约 2.5 s，按回放键 `▶` 可进相册查看全尺寸原图）
+- **自定义UI 与图标**：紧凑画幅标签 `3:4×2`（`0x7f80`）、SCP / 顶栏定制 `[ ] [ ]` 双框图标（`0x7fd0..0x7fd2`）
+- **模式预热 + 非破坏性 `IMG2` 进度条 + 完整触控对焦（Touch-AF）支持**
 
 > **基线要求**：`om1-color-mod/out-fs1/E1431900-fs1-ccwheel-5p-crop.BIN`（E14P，SHA-256 `688e5f2e968cb50c6c1f81a7e0603c734d3a8c121eb87176a1f05e9093995c81`）。仅限匹配的 E14P 实验机，切勿刷入原厂 E143 v1.9 或其他机型。
 
@@ -13,16 +19,23 @@
 | `v1` | 双核 A53 64-bit 引擎 + PlayDB/DCF 增量注册 + 64-bit DMA | 首通成片（`P2090098/0101`）；A53 耗时 `5,688.2 ms`（`DEC=5,146.6 ms`, `ENC=540.0 ms`） |
 | `v2` | NEON 13-bit 定点 IDCT + 智能横竖屏自适应裁切/旋转 + 中心 `3:4` 取景框线（`dp_gvf: 8→9`）+ `val=8` 升级满画幅 `4:3`（`5184×3888`） | A53 降至 `2,355.1 ms`（`DEC=1,922.4 ms`, `ENC=431.0 ms`）；框线与构图真机确认正常 |
 | `v3` | `DRI=4` SWAR 扫标 + 2 核分段单图解码 + 零解码裁边跳过 + 第 1 张后台预解码（`DIPP → DIP2`）+ `cvac_ok` 缓存 | A53 降至 **`1,281.2 ms`**（`LOAD_L=27.3 ms`, `DEC_R=790.0 ms`, `ENC_Q94=463.6 ms`） |
-| `v3.1` | Direct-DMA `OS_FOPEN("rd")` + 512 KiB 非缓存零 `FLUSH` 传输 + `USCLK`（`0x98900284`）微秒级分段打点（`PROF_US`） | 第 2 张 SD 读取 **`192.8 ms`（`51.8 MB/s`，提速 ~18×）**，热机第 2 张总耗时 **`1.78 秒`**（仅开机第 1 组受冷启动影响） |
-| **`v4.0`** | **进入 `Diptych 3:4` 自动 `--warm` 预热 A53（零 DDR 池）+ 非破坏性 `IMG2` YUV422 状态胶囊与进度条 + 连拍 `N-1 → N` 补漏 + E14P 大端 `GUI_STATE=0x0108` 修正** | **真机已验证（`P2090126..P2090131`）**：开机第 1 组与第 2 组均仅 **~2 秒壁钟出图**（`T_PRE=1,003.4 ms`, `T_RD=219.4 ms`, `T_RPC=1,472.4 ms`, `T_WR=130.1 ms`，第 2 张端到端 **`1.82 秒`**），进度条首刷正常显示 |
+| `v3.1` | Direct-DMA `OS_FOPEN("rd")` + 非缓存零 `FLUSH` 传输 + `USCLK`（`0x98900284`）微秒级分段打点（`PROF_US`） | 第 2 张 SD 读取 **`192.8 ms`（`51.8 MB/s`，提速 ~18×）**，热机第 2 张总耗时 **`1.78 秒`** |
+| `v4.0` | 进入 `Diptych 3:4` 自动 `--warm` 预热 A53（零 DDR 池）+ 非破坏性 `IMG2` YUV422 状态胶囊与进度条 + 连拍 `N-1 → N` 补漏 + E14P 大端 `GUI_STATE=0x0108` 修正 | 开机第 1/2 组均 ~2 秒壁钟出图（`T_PRE=1,003.4 ms`, `T_RD=219.4 ms`, `T_RPC=1,472.4 ms`, `T_WR=130.1 ms`） |
+| `v5.0 / v5.1` | Tier-2 硬件双半屏分屏取景（`hook_dp_th @ 0x601e9d88`）：第 1 张左实时/右灰板，第 2 张左定格/右实时；原子切换与无竞态 TH 视口 | 真机分屏预览跑通 |
+| `v5.2` | 修复菜单背景透视实时取景、定制 `[ ] [ ]` 图标（`dp_ic_hook` + `dp_gvl` + `diptych_icons.json`）、画幅名精简为 `3:4×2`（`0x7f80`）、屏蔽单张 RecView（`dp_recview_hook @ 0x60c0b624`） | 真机 UI/菜单/图标正常 |
+| `v5.3` | 新增合成后 `IMG2` 自动回看（`dp_review_publish`，门控用户原 `dp_recview_cfg`）+ `dp_gv`（`8 → 1`）12 处拍摄 GUI 重映射 | 自动回看生效 |
+| `v5.4` | 预览/回看画质大升级：4×4 区域盒式滤波下采样，`PREV=448×600`（TFT 1:1 零缩放）与 `REV=768×512`；`DP_XFER_SZ` 收至 `128 KiB`，`dp_prev_buf` 扩至 `768 KiB`；修复 `dp_gc269` 栈帧尾跳 + 额外 7 处 AF/Touch-AF `gc269` 包装 + `JT 0x60e81f94[8]` | **清晰度真机已确认**（`LOAD_L=28.5 ms`, `DEC_R=973.0 ms`, `ENC_Q94=451.4 ms`, `TOTAL=1,453.3 ms`）；触控对焦仍无效 |
+| **`v5.5`** | **修复真机触控对焦（Touch-AF）**：链式新增 `hook_cz1`（`0x60c0439e` → `dp_za1` → `0x6034cde4`）与 `hook_cz2`（`0x60c02eac` → `dp_za2` → `0x6034cdf5`），为 `CapThr_ThroughImage` 补上 `8 → 1` 映射 | **真机已验证（触控对焦与高清预览/回看均正常）** |
 
 ---
 
-## E14P 真机已确认关键地址与硬件差异
+## E14P 真机已确认关键地址与钩子
 
 | 符号 / 钩子 | E14P 地址 | 说明 |
 | --- | --- | --- |
 | `GUI_STATE` | `0x603679e4` | **大端 `(parent << 8) \| child`**（由 `0x610e9afe` 写入）；**Live View = `0x0108`**（非 E143/OM-3 的 `0x0801`！） |
+| `CR_GUI` | `0x603679cc` | 指向 GUI 状态类字节的指针（`<5 & !=3` 为拍摄，`5..7` 为回放） |
+| `TH_PERMIT` | `0xa32db38c` | Live View TH 许可掩码：`bit0=TFT(ch=2)`，`bit1=EVF(ch=1)` |
 | `EYE_WORD` | `0xa32c1f44` | 单字节（`movbu`）：`1`=TFT，`2`=EVF |
 | `CR_M44` | `0x62946da0` | `1`=录像模式，`0`=照片模式 |
 | `USCLK` | `0x98900284` | 1 MHz 硬件递减计数器 |
@@ -30,32 +43,58 @@
 | `s2_dma_copy` | `0x604a2415` | 64-bit DMA：`(4,sp)=src_lo, (8,sp)=src_hi(0), a0=dst_lo, a1=dst_hi(0), d0=len; [d2,a2],64` |
 | `s2_pool_free` | `0x6054a21c` | 返回栈帧 **`36`**（E143 为 `32`） |
 | `ov_hold` | `0x60207652` | `retf [d2,d3],8`；`CTRL3/CTRL2` 帧更新锁（`d0=ch, d1=0/1`） |
-| `hook_dp_img2` | `0x60209455`（8 B） | VSC 提交拦截：Live View 且原厂 `IMG2` 为空时保留状态条/分屏预览 |
+| `hook_dp_img2` | `0x60209455`（8 B） | VSC 提交拦截：Live View 且原厂 `IMG2` 为空时保留状态条/分屏预览/自动回看 |
 | `hook_dp_lvl` | `0x602094e9`（5 B） | VSC `IMG2PLANC` 透明度覆写（仅自身活动时设为 `128`） |
-| `hook_dp_th`（v5 调研已确认） | `0x601e9d88`（8 B） | TH Live View 入口（`dp_th_dump=0x601ee02f`, `dp_th_resume=0x601e9d90`，几何编程 `0x6020336f`） |
-| `frame_site` | `0x61223b05` | 包装为 `dp_gvf`，`val=8` 映射为 `9`（原生居中 `3:4` 框线）；`5/6/7` 零帧尾跳 `cr_gvf` |
+| `hook_dp_th` | `0x601e9d88`（8 B） | TH Live View 入口（`dp_th_dump=0x601ee02f`, `dp_th_resume=0x601e9d90`），实现双半屏视口切换 |
+| `hook_dp_rv` | `0x60c0b624`（7 B） | RecView 设定读取拦截：拼图照片模式下锁存原开关至 `dp_recview_cfg` 并返回 `0`（OFF），屏蔽单张未拼接回放 |
+| `hook_cz1` | `0x60c0439e`（5 B） | 链式拦截 `CapThr_ThroughImage` 画幅查表（`dp_za1` → `cr_za1 0x6034cde4`），`8 → 1` 修复 `getMovableArea` / `startTouchAF` |
+| `hook_cz2` | `0x60c02eac`（5 B） | 链式拦截取景放大画幅查表（`dp_za2` → `cr_za2 0x6034cdf5`），`8 → 1` |
+| `cr_gar` | `0x60c03559` | 原厂 `CapThr_ThroughImage` 取得当前画幅子程序（帧 `[d2],16`） |
+| `frame_site` | `0x61223b05` | 包装为 `dp_gvf`：分屏关闭时 `8 → 9`（居中 `3:4` 框线），分屏开启时 `8 → 1` 隐藏框线 |
+| `label_sites`（3 处） | 见 `build_e14p_a53.py` | 包装为 `dp_gvl`：`8 → 1`，配合 `dp_ic_hook` 替换为定制双框图标 |
+| `gv_sites`（12 处） | 见 `build_e14p_a53.py` | 包装为 `dp_gv`：`8 → 1`，保障拍摄 GUI 正常处理 `val=8` |
+| `gc269_sites`（7+7 处） | 基线 7 + 额外 7 处 AF | 包装为 `dp_gc269`：`CR_A1 == 8` 时直接 `calls (a2)` 并重映射 `8 → 1`，其余模式尾跳 `cr_gc269` |
+| `JT 0x60e81f94[8]` | `0x60e81fb4` | 触控缩放跳转表第 8 项补为 `0x60bfd158`（同 `4:3`） |
 
 ---
 
-## v4.0 内存布局与发布产物（`out/to-card-a53-v4/`）
+## v5.x 关键排障经验
 
-- `.dp_boot`：`0x60310b40..0x60310ecc`（`908 B / 2,640 B`，Section 1，`END1` 不变）
-- 菜单表与图标：`0x6070b400..0x6070c890`（`5,260 B`，Section 2，`END2` 推进）
-- `.dp_ext`：`0x60f42000..0x60fcee00`（`577,024 B / 974,848 B`，Section 6，`END6` 推进，剩余 ~398 KiB）
+1. **为什么 v5.4 下触控对焦在 `om-emu` 里看不出异常、真机却完全无响应？**
+   - 真机点击屏幕时，`TouchPanelAction_Rec`（`0x6128e7c9 -> 0x6128e809`）调用 `OlyHfwOpeShoot::getMovableArea`（`0x60b06491`）→ `CapThr_ThroughImage::getMovableArea`（`0x60bfd6dd`）→ `0x60c04392` 计算可触控矩形，再用 `0x610e93b7` 裁剪点击坐标。
+   - `0x60c0439e`（`hook_cz1`）已被 `om1-color-mod` 的 `cr_za1`（`0x6034cde4`）接管，但 `cr_zm` 只重映射了 `5 → 1` 和 `6/7 → 3`，漏了拼图模式 `8`。`0x60c04392` 只认 `{1,2,3,4,9,10}`，对 `8` 直接跳到 `0x60c044f7` 返回 `NULL`，导致 `getMovableArea` 返回全零矩形并拒绝所有点击（`startTouchAF` 的 `0x60bfc052` 也会遇到 `NULL`）。
+   - `om-emu` 的 HLE `getMovableArea` 返回 `0xf0000001`，掩盖了该路径；在 `om-emu` 直接调用 `0x60c04392` 验证后，模式 `8` 从 `0` 变为与 `4:3` 完全一致的 `0xa3701254`（`XPan` 为 `0xa37012f4`）。
+2. **`hook_cz1` / `hook_cz2` 寄存器契约与指令长度**
+   - 两处均为 **5 字节** `dc rel32` 跳转桩，**严禁**加尾部 `0xcb`。
+   - `0x60c04398` 在 `hook_cz1` 之前已装入浮点常量 `d3 = 0x43870000`；`dp_za1`/`dp_za2` 仅使用 `d0, d1, a0` 并以原厂 `[d2],16` 调用 `cr_gar`，严格保持 `d2, d3, a2, a3, sp` 不变。
+3. **`dp_gc269` 的 12 字节栈帧安全尾跳**
+   - 当 `CR_A1 != 8` 时必须通过 `jmp (a2)` 直接尾跳到 `dp_gc269_next`（`cr_gc269`），不能用普通 `call` 叠加额外栈帧；当 `CR_A1 == 8` 时直接调用 `(12,*a0)`，保留 `d2, d3, a3`。
+4. **合成自动回看与原厂相册回放的区别**
+   - 拼图模式下 `dp_recview_hook` 临时屏蔽原厂单张 RecView（同时保存用户原始设定 `dp_recview_cfg`），避免第 1/2 张各自弹出未拼接原图并与半屏取景冲突。
+   - 第 2 张合成完毕后，A53 同步生成 `768×512` 预览，通过 `dp_review_publish` 直接显示在**实时取景硬件 `IMG2` 叠加层**（持续约 2.5 s 后回到下一组半屏取景），不离开取景状态；若需放大、翻页或删除，按机身 **回放键（▶）** 进相册即可查看已注册进 PlayDB 的全尺寸 `5184×3456` JPEG。
+
+---
+
+## v5.5 内存布局与发布产物（`out/to-card-a53-v55/`）
+
+- `.dp_boot`：`0x60310b40..0x60311074`（`1,332 B / 2,640 B`，Section 1，`END1` 不变）
+- 菜单表与图标：`0x6070b400..0x6070c5f0`（`4,588 B`，Section 2，`END2` 推进）
+- `.dp_ext`：`0x60f42000..0x6102f800`（`972,800 B / 995,328 B`，Section 6，`END6` 推进）
 
 | SD 卡目标路径 | 大小 | SHA-256 |
 | --- | ---: | --- |
-| `DCOLYMP/E1439999.BIN` | 240,517,120 B | `153b50e356a6107a32ee0f391524911ebf893c7dc46ac5c507b9e1d4baff16ee` |
-| `DIPTYCH/DIPTA53.DAT` | 42,345 B | `d6d0a26b8a3c7a1ae63cff04cee1192c61835c9107bf14ca5709ee96ad2fa971` |
+| `DCOLYMP/E1439999.BIN` | 240,517,120 B | `65cb8db5f48a73b4c643a96f4a411796148a3b6726d95db2d06649b9adbbc271` |
+| `DIPTYCH/DIPTA53.DAT` | 44,581 B | `148ce3f2f6ab6184a01ab1442f9bf5b7da0a28fb56a71922790d3829b120e423` |
 
 ---
 
 ## `DIPTLOG.TXT` 解码速查
 
 ```text
-DIPTA53 v4.0 pid=0000000a
-D0..10=00000009 c0ac9c00 007e535c 00a079e4 00000002 00000000 00000000 00000001 4a504731 0026db8c 00000003
+DIPTA53 v5.4 pid=0000000a
+D0..10=00000009 ...
 ...
+LOAD_L: 28.5ms DEC_R: 973.0ms ENC_Q94: 451.4ms TOTAL=1453.3ms
 PROF_US=<T_RD> <T_RPC> <T_WR> <T_PRE>   (hex microseconds, USCLK = 1 MHz)
 ```
 
@@ -69,12 +108,14 @@ PROF_US=<T_RD> <T_RPC> <T_WR> <T_PRE>   (hex microseconds, USCLK = 1 MHz)
 ## 构建与验证命令
 
 ```bash
-# 1. WSL 编译 AArch64 引擎并打包 DIPTA53.DAT
+# 1. WSL 编译 AArch64 引擎并打包 DIPTA53.DAT（仅改 a53dipt64.c 时执行）
 wsl -u root --exec bash -c "cd /mnt/c/Users/Administrator/Desktop/OMS/om1-diptych-mod/a53_diptych && python3 build_a53dipt.py"
 
 # 2. 构建并校验 E14P 刷卡包（加 --check-only 则不写发布目录）
 python a53_diptych/build_e14p_a53.py
 
-# 3. 运行 MN10300 机器码单元测试（12/12）
-node a53_diptych/test_dp_a53_cpu.mjs
+# 3. 运行 MN10300 机器码单元测试（17/17）
+wsl -u root --exec node /mnt/c/Users/Administrator/Desktop/OMS/om1-diptych-mod/a53_diptych/test_dp_a53_cpu.mjs
 ```
+
+`om-emu` 实时验证须带 `--sec-ready`，确认 `GUI_STATE == 0x0108`、`dp_cz1_next == 0x6034cde4`、`dp_cz2_next == 0x6034cdf5`、`0x60c04392` 模式 `8` 与 `4:3` 一致且未新增未门控跨段跳转（基线 6 条）。

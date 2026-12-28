@@ -14,11 +14,12 @@
  .set DP_L_OFF,        0x00000000
  .set DP_R_OFF,        0x01000000
  .set DP_JPG_OFF,      0x02000000
+ .set DP_PREV_OFF,     0x02f00000
  .set DP_CTRL_OFF,     0x02ff0000
  .set DP_IN_MIN,       65536
  .set DP_IN_MAX,       0x01000000      /* 16 MiB */
  .set DP_JPG_MAX,      0x00f00000      /* 15 MiB */
- .set DP_XFER_SZ,      524288
+ .set DP_XFER_SZ,      131072
  .set DP_DAT_MAX,      98304
 
 /* =========================================================================
@@ -199,6 +200,10 @@ dp_bg_poll:
  mov d0,(DP_PREWARM_FAIL_UC)
  mov d0,(DP_DONE_TICKS_UC)
  mov d0,(DP_DONE_ERR_UC)
+ mov d0,(DP_DONE_PREV_UC)
+ mov d0,(DP_SPLIT_ON_UC)
+ mov d0,(DP_PREV_READY_UC)
+ mov d0,(DP_GRAY_DRAWN_UC)
  call dp_ov_release,[d2,d3,a2,a3],16
  mov (DP_PW_STATE_UC),d0
  cmp 1,d0
@@ -415,6 +420,9 @@ dp_bg_poll:
  mov d0,(DP_PAIR_SEQ_UC)
  clr d0
  mov d0,(DP_PREDEC_SEQ_UC)
+ mov d0,(DP_DONE_TICKS_UC)
+ mov d0,(DP_DONE_PREV_UC)
+ mov d0,(DP_GRAY_DRAWN_UC)
  /* Clear diag & mark D0=1 (shot 1 recorded) */
  mov dp_diag_uc,a3
  clr d1
@@ -471,6 +479,16 @@ dp_bg_poll:
  beq 1f
  add -1,d0
  mov d0,(DP_DONE_TICKS_UC)
+ cmp 0,d0
+ bne 100f
+ mov (DP_DONE_PREV_UC),d1
+ cmp 0,d1
+ beq 100f
+ clr d1
+ mov d1,(DP_DONE_PREV_UC)
+ mov d1,(DP_GRAY_DRAWN_UC)
+ bra 1f
+100:
  mov (DP_DONE_ERR_UC),d1
  cmp 0,d1
  beq 10f
@@ -1007,12 +1025,39 @@ dp_predecode_left:
  mov 1,d0
  mov d0,(DP_A53_LOADED_UC)
  mov d2,(DP_PREDEC_SEQ_UC)
+ /* Pull optional 320x426 YUV422 left-half preview (ctrl[10] == 272640) before freeing pool */
+ clr d0
+ mov d0,(DP_PREV_READY_UC)
+ mov dp_ctrl_uc,a2
+ mov (40,a2),d0
+ cmp DP_PREV_BYTES,d0
+ bne .Lpd_skip_prev
+ clr d0
+ mov d0,(DP_GRAY_DRAWN_UC)
+ add -32,sp
+ mov (DP_POOL_CUR_UC),d0
+ add DP_PREV_OFF,d0
+ mov d0,(4,sp)
+ clr d0
+ mov d0,(8,sp)
+ mov DP_PREV_BUF_UC,a0
+ mov 0,a1
+ mov DP_PREV_BYTES,d0
+ call s2_dma_copy,[d2,a2],64
+ add 32,sp
+ exthu d0
+ cmp 0,d0
+ bne .Lpd_skip_prev
+ call dp_split_badge,[d2,d3,a2,a3],24
+ mov 1,d0
+ mov d0,(DP_PREV_READY_UC)
+.Lpd_skip_prev:
  call dp_free_pool,[d2,d3,a2,a3],36
  mov (32,sp),d0
  mov (USCLK),d1
  sub d1,d0
  mov d0,(DP_PROF_UC + 12)            /* PROF[3] = T_PRE_US */
- mov 4,d0                            /* HALF 2/2 ready */
+ mov 4,d0                            /* HALF 2/2 (triggers split-screen if prev_ready=1!) */
  mov 100,d1
  call dp_ov_sync,[d2,d3,a2,a3],24
  ret [d2,d3,a2,a3],64
@@ -1038,7 +1083,12 @@ dp_predecode_left:
  .global dp_stitch_pair
  .balign 4
 dp_stitch_pair:
+ mov 1,d0
+ mov d0,(DP_SPLIT_ON_UC)             /* keep left-live / right-gray during stitch */
  clr d0
+ mov d0,(DP_PREV_READY_UC)
+ mov d0,(DP_DONE_PREV_UC)
+ mov d0,(DP_GRAY_DRAWN_UC)
  mov d0,(DP_PROF_UC + 0)             /* T_RD_US */
  mov d0,(DP_PROF_UC + 4)             /* T_RPC_US */
  mov d0,(DP_PROF_UC + 8)             /* T_WR_US */
@@ -1208,9 +1258,34 @@ dp_stitch_pair:
  bne .Lsp_free_err
  clr d0
  mov d0,(DP_PREDEC_SEQ_UC)
+ /* Pull optional 768x512 YUV422 stitched auto-review (ctrl[11] == DP_REV_BYTES) before freeing pool */
+ mov d0,(DP_DONE_PREV_UC)
+ mov dp_ctrl_uc,a2
+ mov (44,a2),d0
+ cmp DP_REV_BYTES,d0
+ bne .Lsp_skip_rev
+ clr d0
+ mov d0,(DP_GRAY_DRAWN_UC)
+ add -32,sp
+ mov (DP_POOL_CUR_UC),d0
+ add DP_PREV_OFF,d0
+ mov d0,(4,sp)
+ clr d0
+ mov d0,(8,sp)
+ mov DP_PREV_BUF_UC,a0
+ mov 0,a1
+ mov DP_REV_BYTES,d0
+ call s2_dma_copy,[d2,a2],64
+ add 32,sp
+ exthu d0
+ cmp 0,d0
+ bne .Lsp_skip_rev
+ mov 1,d0
+ mov d0,(DP_DONE_PREV_UC)
+.Lsp_skip_rev:
  call dp_free_pool,[d2,d3,a2,a3],36
  call dp_write_log,[d2,d3,a2,a3],48
- mov 40,d0                           /* ~2.0s DONE hold */
+ mov 50,d0                           /* ~2.5s stitched review / DONE hold */
  mov d0,(DP_DONE_TICKS_UC)
  clr d0
  mov d0,(DP_DONE_ERR_UC)
@@ -1222,6 +1297,7 @@ dp_stitch_pair:
 .Lsp_free_err:
  clr d0
  mov d0,(DP_PREDEC_SEQ_UC)
+ mov d0,(DP_DONE_PREV_UC)
  call dp_free_pool,[d2,d3,a2,a3],36
 .Lsp_err_log:
  call dp_write_log,[d2,d3,a2,a3],48
@@ -1792,6 +1868,8 @@ dp_rpc_ui_st:   .long 0
 dp_rpc_target_us:.long 0
 dp_done_ticks:  .long 0
 dp_done_err:    .long 0
+dp_prev_ready:  .long 0
+dp_done_prev:   .long 0
 
  .set DP_DAT_CHECKED_UC, dp_dat_checked+0x40000000
  .set DP_DAT_OK_UC,      dp_dat_ok+0x40000000
@@ -1820,6 +1898,10 @@ dp_done_err:    .long 0
  .set DP_RPC_TARGET_US_UC,dp_rpc_target_us+0x40000000
  .set DP_DONE_TICKS_UC,  dp_done_ticks+0x40000000
  .set DP_DONE_ERR_UC,    dp_done_err+0x40000000
+ .set DP_PREV_READY_UC,  dp_prev_ready+0x40000000
+ .global dp_prev_ready
+ .set DP_DONE_PREV_UC,   dp_done_prev+0x40000000
+ .global dp_done_prev
 
  .balign 4
 dp_dcf_req:     .space 64
@@ -1847,7 +1929,7 @@ dp_mw:          .asciz "w"
 dp_hex_tbl:     .ascii "0123456789abcdef"
 dp_dat_path:    .asciz "C:\\DIPTYCH\\DIPTA53.DAT"
 dp_log_path:    .asciz "C:\\DIPTYCH\\DIPTLOG.TXT"
-dp_l_hdr:       .asciz "DIPTA53 v4.0 pid="
+dp_l_hdr:       .asciz "DIPTA53 v5.4 pid="
 dp_l_d:         .asciz "\nD0..10="
 dp_l_left:      .asciz "\nL="
 dp_l_right:     .asciz "\nR="
@@ -1867,7 +1949,7 @@ dp_exec_post:   .asciz " 03000000 >/tmp/dp_rep.txt 2>&1; /tmp/dp/a53send /tmp/dp
 dp_ctrl_stage:  .space 256
 dp_cmd_stage:   .space 4096
  .balign 512
-dp_xfer_buf:    .space 524288
+dp_xfer_buf:    .space 131072
  .set dp_ctrl_uc, dp_ctrl_stage+0x40000000
  .set dp_xfer_uc, dp_xfer_buf+0x40000000
  .balign 4

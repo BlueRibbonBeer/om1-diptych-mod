@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { R, SP, PC, resetCpu, step } from '../../om-emu/emu/src/core/cpu.mjs';
 import * as m from '../../om-emu/emu/src/core/mem.mjs';
 
-const BUILD = new URL('../build/a53-v4/', import.meta.url);
+const BUILD = new URL('../build/a53-v55/', import.meta.url);
 const readB = n => readFileSync(new URL(n, BUILD));
 const syms = Object.fromEntries(
   readB('symbols.txt').toString().trim().split(/\r?\n/).map(line => {
@@ -13,11 +13,15 @@ const syms = Object.fromEntries(
   }),
 );
 for (const k of [
-  'dp_bg_poll', 'dp_cpu1_worker', 'dp_sbuf_hook', 'dp_gvf', 'dp_gvf_next', 'dp_tid',
-  'dp_a53_loaded', 'dp_have_left', 'dp_own_dir', 'dp_own_num', 'dp_dat_ok', 'dp_dat_checked',
+  'dp_bg_poll', 'dp_cpu1_worker', 'dp_sbuf_hook', 'dp_gvf', 'dp_gvf_next', 'dp_gvl', 'dp_gvl_next',
+  'dp_gv', 'dp_gv_next', 'dp_gc269', 'dp_gc269_next', 'dp_za1', 'dp_za2', 'dp_cz1_next', 'dp_cz2_next',
+  'dp_is_diptych', 'dp_recview_hook', 'dp_recview_cfg', 'dp_done_prev', 'dp_review_publish',
+  'dp_tid', 'dp_a53_loaded', 'dp_have_left', 'dp_own_dir', 'dp_own_num', 'dp_dat_ok', 'dp_dat_checked',
   'dp_pair_seq', 'dp_predec_seq', 'dp_prewarm_a53', 'dp_prewarm_cnt', 'dp_prewarm_fail',
   'dp_img2_tramp', 'dp_lvl_tramp', 'dp_ov_on', 'dp_ov_ch', 'dp_ov_sadr0', 'dp_ov_sadr1',
-  'dp_ov_buf0', 'dp_ov_buf1', 'dp_ov_sync', 'dp_ov_release', 'dp_ov_render', 'dp_active_ch',
+  'dp_ov_sadr2', 'dp_ov_buf0', 'dp_ov_buf1', 'dp_prev_buf', 'dp_prev_ready', 'dp_split_on',
+  'dp_ov_sync', 'dp_ov_release', 'dp_ov_render', 'dp_active_ch', 'dp_th_tramp', 'dp_split_publish',
+  'dp_gray_render', 'dp_gray_drawn', 'dp_yield_img2', 'dp_ic_hook', 'dp_ic_ent', 'dp_ic_next',
 ]) {
   assert(syms[k], `Missing symbol ${k}`);
 }
@@ -61,6 +65,7 @@ const SERVICES = [
   [0x60076960, 0x80,  8, 'LOCK'],
   [0x600769a9, 0x80,  8, 'UNLOCK'],
   [0x60207652, 0xc0,  8, 'ov_hold'],
+  [0x601ee02f, 0xb0, 16, 'dp_th_dump'],
 ];
 
 const svcByVa = new Map(SERVICES.map(s => [s[0], s]));
@@ -109,6 +114,9 @@ function createEnv() {
   // Set a53_pwr_qid & Live View VSC defaults (TFT active progressive 900x600, EVF idle)
   m.st16(0x600435e0, 0x0042);
   m.st32(0x603679e4, 0x0108);   // GUI_STATE = Live View (E14P big-endian 0x0108)
+  m.st32(0x603679cc, 0x62000f00); // CR_GUI -> shooting class byte ptr
+  m.st8(0x62000f00, 1);         // shooting class 1
+  m.st32(0xa32db38c, 3);        // TH_PERMIT = TFT(1) | EVF(2)
   m.st32(0x62946da0, 0);        // CR_M44 = Photo
   m.st8(0xa32c1f44, 1);         // EYE_WORD = TFT
   // TFT (ch=2, 0x9bb90000)
@@ -165,6 +173,7 @@ function createEnv() {
   let dcfRegistered = [];
   let pendingReport = true;
   let pendingWarmRep = false;
+  const thCaptured = [];
   let nextDcfNum = 200;
   let iscMemBase = 0x62100000;
   let iscAllocCnt = 0;
@@ -185,8 +194,8 @@ function createEnv() {
     const spStart = kind === 'nested' ? savedSp - 256 : STACK_TOP - 64;
     R[SP] = spStart;
     const tramp = kind === 'nested' ? 0x60000040 : 0x60000020;
-    if (kind === 'call64' || kind === 'call24' || kind === 'call16') {
-      const fsz = kind === 'call64' ? 64 : (kind === 'call24' ? 24 : 16);
+    if (kind === 'call64' || kind === 'call48' || kind === 'call24' || kind === 'call16') {
+      const fsz = kind === 'call64' ? 64 : (kind === 'call48' ? 48 : (kind === 'call24' ? 24 : 16));
       // dd rel32 (call entry,[d2,d3,a2,a3],fsz)
       const rel = (entry - tramp) | 0;
       const b = Buffer.alloc(7);
@@ -206,7 +215,7 @@ function createEnv() {
     } else {
       R[PC] = entry;
     }
-    const donePc = (kind === 'call64' || kind === 'call24' || kind === 'call16') ? tramp + 7 : (kind === 'nested' ? tramp + 2 : RET_SENTINEL);
+    const donePc = (kind === 'call64' || kind === 'call48' || kind === 'call24' || kind === 'call16') ? tramp + 7 : (kind === 'nested' ? tramp + 2 : RET_SENTINEL);
     let steps = 0;
     while (steps < maxSteps) {
       const pc = R[PC];
@@ -231,6 +240,21 @@ function createEnv() {
         else if (name === 'LOCK') { lockDepth++; R[0] = 0x55aa; }
         else if (name === 'UNLOCK') { assert.equal(R[0], 0x55aa); lockDepth--; }
         else if (name === 'ov_hold') { holdLog.push({ ch: R[0], v: R[1] }); }
+        else if (name === 'dp_th_dump') {
+          thCaptured.push({
+            dev: m.ld32(R[4] + 0),
+            fmt: m.ld32(R[4] + 12),
+            rsz: m.ld32(R[4] + 16),
+            fx: m.ld16(R[4] + 40),
+            fy: m.ld16(R[4] + 42),
+            sw: m.ld16(R[4] + 48),
+            sh: m.ld16(R[4] + 50),
+            dw: m.ld16(R[4] + 52),
+            dh: m.ld16(R[4] + 54),
+            tx: m.ld16(R[4] + 56),
+            ty: m.ld16(R[4] + 58),
+          });
+        }
         else if (name === 'OS_FOPEN') {
           const path = readCstr(R[4]);
           const mode = readCstr(R[5]);
@@ -345,8 +369,13 @@ function createEnv() {
               m.st32(ctrlVa + 32, 0x45525231);
               m.st32(ctrlVa + 36, 0);
             } else {
+              // Simulate A53 448x600 YUV422 preview at POOL_ADDR + 0x02f00000
+              const prev = Buffer.alloc(537600);
+              for (let i = 0; i < prev.length; i += 4) prev.writeUInt32LE(0x80608060, i);
+              writeBytes(POOL_ADDR + 0x02f00000, prev);
               m.st32(ctrlVa + 32, 0x50524531); // "PRE1"
               m.st32(ctrlVa + 36, seqId);
+              m.st32(ctrlVa + 40, 537600);
             }
           } else if (mg === 0x44495032 && forceDip2Err) {
             m.st32(ctrlVa + 32, 0x45525231);
@@ -356,8 +385,13 @@ function createEnv() {
             m.st32(ctrlVa + 36, 0);
           } else {
             writeBytes(POOL_ADDR + 0x02000000, a53JpgOut);
+            // Simulate A53 768x512 YUV422 stitched auto-review at POOL_ADDR + 0x02f00000
+            const rev = Buffer.alloc(786432);
+            for (let i = 0; i < rev.length; i += 4) rev.writeUInt32LE(0x80908090, i);
+            writeBytes(POOL_ADDR + 0x02f00000, rev);
             m.st32(ctrlVa + 32, 0x4a504731);
             m.st32(ctrlVa + 36, a53JpgOut.length);
+            m.st32(ctrlVa + 44, 786432);
           }
           R[0] = 0;
           R[PC] = pc;
@@ -431,11 +465,13 @@ function createEnv() {
     fileOpenModes,
     getHbCount: () => hbCount,
     holdLog,
+    thCaptured,
+    writeBytes,
     getLockDepth: () => lockDepth,
     resetTrace: () => {
       pwrCalls.length = 0; rpcCmds.length = 0; dmaOps.length = 0; poolOps.length = 0;
       logs.length = 0; ctrlMagics.length = 0; fileReads.length = 0; fileOpenModes.length = 0;
-      holdLog.length = 0; hbCount = 0;
+      holdLog.length = 0; thCaptured.length = 0; hbCount = 0;
     },
     openFds,
   };
@@ -706,33 +742,41 @@ function createEnv() {
   m.st32(0x9bb903d8, 0x00002a00); // SPOS bits 14:8
   m.st32(0x9bb90440, 0x00000123); // AREA3
 
-  // Publish STITCH 60% on TFT (ch=2)
+  // Publish STITCH 60% on TFT (ch=2) -> v5.1 renders right-half matte gray panel with centered card
   e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
   assert.equal(m.ld32(syms.dp_ov_on), 1);
   assert.equal(m.ld32(syms.dp_ov_ch), 2);
+  assert.equal(m.ld32(syms.dp_split_on), 1, 'STITCH must keep left-live/right-gray (split=1)');
+  assert.equal(m.ld32(syms.dp_gray_drawn), 1, 'dp_gray_drawn must be 1');
   assert.equal((m.ld32(0x9bb90060) & 0x10), 0x10, 'IMG2 bit 4 must be enabled');
-  assert.equal(m.ld32(0x9bb903ac), 32);
-  assert.equal(m.ld32(0x9bb903c4), 32);
+  assert.equal(m.ld32(0x9bb903ac), 56, 'DMALD must be 56 for 448x600 gray panel');
+  assert.equal(m.ld32(0x9bb903c4), 56, 'DMABN must be 56 for 448x600 gray panel');
   assert.equal(m.ld32(0x9bb90404), 0);
   assert.equal(m.ld32(0x9bb90624), 0x100);
-  assert.equal(m.ld32(0x9bb90504), 0, '1:1 unscaled RSZ1=0');
+  assert.equal(m.ld32(0x9bb90438) >>> 0, ((98 + 452) << 16) | 448, 'TFT right-half AREA1');
+  assert.equal(m.ld32(0x9bb90504), 0, 'TFT 1:1 unscaled IMG2RSZ1=0');
   assert.equal((m.ld32(0x9bb903d8) & 0x7f00), 0);
   assert(e.holdLog.length >= 2 && e.holdLog[0].v === 0 && e.holdLog[1].v === 1, 'must bracket with ov_hold(ch,0/1)');
-  // Verify non-zero styled pill pixels rendered in active buffer
-  const sadr = m.ld32(0x9bb90394) >>> 0;
-  const activeBuf = sadr === m.ld32(syms.dp_ov_sadr0) ? syms.dp_ov_buf0 : syms.dp_ov_buf1;
-  const px = e.readBytes(activeBuf, 256 * 36 * 2);
+  // Verify white left-edge divider & matte-gray + centered status card pixels in 448x600 dp_prev_buf
+  assert.equal(m.ld32(syms.dp_prev_buf) >>> 0, 0x80eb80eb, 'x=0..1 divider must be YUV_WHITE');
+  assert.equal(m.ld32(syms.dp_prev_buf + 64) >>> 0, 0x80408040, 'background must be YUV_GRAY');
+  const px = e.readBytes(syms.dp_prev_buf + 282 * 896 + 192, 256 * 2);
   const uniq = new Set();
   for (let i = 0; i < px.length; i += 4) uniq.add(px.readUInt32LE(i));
-  assert(uniq.size >= 4, `expected >=4 distinct YUV colors in rendered pill, got ${uniq.size}`);
+  const cardPx = e.readBytes(syms.dp_prev_buf + 297 * 896 + 192, 256 * 2);
+  for (let i = 0; i < cardPx.length; i += 4) uniq.add(cardPx.readUInt32LE(i));
+  const barPx = e.readBytes(syms.dp_prev_buf + 307 * 896 + 192, 256 * 2);
+  for (let i = 0; i < barPx.length; i += 4) uniq.add(barPx.readUInt32LE(i));
+  assert(uniq.size >= 4, `expected >=4 distinct YUV colors in centered card, got ${uniq.size}`);
 
   // Verify dp_img2_tramp preserves IMG2 bit 4 in Live View, yields when GUI_STATE != 0x0801
   const stateVa = 0x62005000;
   m.st32(0xa32df2cc, 32); // SEC_READY bit 5
   m.st32(stateVa + 4, 0); // stock IMG2 slot empty
   m.st32(stateVa + 16, 0); // stock planc[1] = 0
-  const runImg2Tramp = (guiState, stockImg2 = 0) => {
+  const runImg2Tramp = (guiState, stockImg2 = 0, thPermit = 3) => {
     m.st32(0x603679e4, guiState);
+    m.st32(0xa32db38c, thPermit);
     m.st32(stateVa + 4, stockImg2);
     // Fake caller frame: (4,sp)=stateVa, (8,sp)=2 (TFT)
     R[SP] = STACK_TOP - 64;
@@ -740,16 +784,34 @@ function createEnv() {
     m.st32(R[SP] + 8, 2);
     R[1] = 0x20; // IMG1 set
     R[PC] = syms.dp_img2_tramp;
-    for (let i = 0; i < 80; i++) {
-      if (R[PC] === 0x60209482) return { dst: 'skip', d1: R[1] };
-      if (R[PC] === 0x6020945d) return { dst: 'native', d1: R[1] };
+    for (let i = 0; i < 250; i++) {
+      if (R[PC] === 0x60209482) return { dst: 'skip', d1: R[1], a0: R[4] };
+      if (R[PC] === 0x6020945d) return { dst: 'native', d1: R[1], a0: R[4] };
       step();
     }
     assert.fail('dp_img2_tramp did not exit');
   };
-  assert.deepEqual(runImg2Tramp(0x0108, 0), { dst: 'skip', d1: 0x30 }, 'must keep IMG2 bit 4 in LV');
-  assert.deepEqual(runImg2Tramp(0x0417, 0), { dst: 'skip', d1: 0x20 }, 'must yield when GUI_STATE != 0x0108');
-  assert.deepEqual(runImg2Tramp(0x0108, 0xdeadbeef), { dst: 'native', d1: 0x20 }, 'stock IMG2 must win outright');
+  const rKeep = runImg2Tramp(0x0108, 0, 3);
+  assert.deepEqual({ dst: rKeep.dst, d1: rKeep.d1 }, { dst: 'skip', d1: 0x30 }, 'must keep IMG2 bit 4 in LV');
+  const rTh0 = runImg2Tramp(0x0108, 0, 0);
+  assert.deepEqual({ dst: rTh0.dst, d1: rTh0.d1 }, { dst: 'skip', d1: 0x20 }, 'must yield when TH_PERMIT=0 (RecView/shutter)');
+  const rGui = runImg2Tramp(0x0417, 0, 3);
+  assert.deepEqual({ dst: rGui.dst, d1: rGui.d1 }, { dst: 'skip', d1: 0x20 }, 'must yield when GUI_STATE != 0x0108');
+  // Test 6b: stock IMG2 takeover triggers dp_yield_img2 -> restores 12 non-SADR regs + SPOS + AREA3!
+  const yRes = runImg2Tramp(0x0108, 0x98d4d800, 3);
+  assert.deepEqual(yRes, { dst: 'native', d1: 0x20, a0: stateVa + 4 }, 'stock IMG2 must restore & jump to native');
+  assert.equal(m.ld32(syms.dp_ov_on), 0, 'dp_yield_img2 must clear dp_ov_on');
+  for (const [off, val] of stockRegs.slice(1)) {
+    assert.equal(m.ld32(0x9bb90000 + off) >>> 0, val, `dp_yield_img2 failed to restore TFT reg ${off.toString(16)}`);
+  }
+  assert.equal(m.ld32(0x9bb903d8) >>> 0, 0x2a00, 'dp_yield_img2 TFT SPOS not restored');
+  assert.equal(m.ld32(0x9bb90440) >>> 0, 0x123, 'dp_yield_img2 TFT AREA3 not restored');
+  // Simulate stock IMG2 takeover finishing & releasing before re-publish for EVF switch test
+  m.st32(0x9bb90394, 0x111111);
+  m.st32(0x9bb90060, 0x20);
+  m.st32(0xa32db38c, 3);
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
+  assert.equal(m.ld32(syms.dp_ov_on), 1);
 
   // Verify dp_lvl_tramp sets a0=128 iff our IMG2 is active & stock empty, preserves d0,d1,d2,a1,a2,a3
   m.st32(stateVa + 12, 0); // planc[0]
@@ -783,15 +845,501 @@ function createEnv() {
   for (const [off, val] of stockRegs) assert.equal(m.ld32(0x9bb90000 + off) >>> 0, val, `TFT reg ${off.toString(16)} not restored`);
   assert.equal(m.ld32(0x9bb903d8) >>> 0, 0x2a00, 'TFT SPOS not restored');
   assert.equal(m.ld32(0x9bb90440) >>> 0, 0x123, 'TFT AREA3 not restored');
-  assert.equal(m.ld32(0x9bb88440) >>> 0, 41 + 48, 'two-field EVF IMG2AREA3 must be vstart + y/2');
-  assert.equal((m.ld32(0x9bb8843c) & 0xffff), 18, 'two-field EVF height must be 18');
+  assert.equal(m.ld32(0x9bb88440) >>> 0, 41 + 33, 'two-field EVF IMG2AREA3 must be vstart + 33');
+  assert.equal((m.ld32(0x9bb8843c) & 0xffff), 533, 'two-field EVF height must be 533');
+  assert.equal(m.ld32(0x9bb88438) >>> 0, ((48 + 802) << 16) | 798, 'two-field EVF right-half AREA1');
 
-  // Release on leaving mode 8
+  // Release on leaving mode 8 (even with DMAEN bit 4 already cleared — tests Bug #1/#2 fix!)
+  m.st32(0x9bb88060, 0x20); // bit 4 cleared before release
   e.execSub(syms.dp_ov_release, {}, 1_000_000, 'call16');
   assert.equal(m.ld32(syms.dp_ov_on), 0);
+  assert.equal(m.ld32(syms.dp_gray_drawn), 0);
   assert.equal((m.ld32(0x9bb88060) & 0x10), 0);
+  assert.equal(m.ld32(0x9bb883ac), 0, 'EVF DMALD must be restored even when bit 4 was cleared');
   assert.equal(e.getLockDepth(), 0);
-  console.log('[pass] Test 6: IMG2 OSD lifecycle (TFT, two-field EVF, trampolines, exact 13-reg restore)');
+  // Test 6c: TH_PERMIT == 0 releases overlay in dp_ov_sync
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
+  assert.equal(m.ld32(syms.dp_ov_on), 1);
+  m.st32(0xa32db38c, 0);
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
+  assert.equal(m.ld32(syms.dp_ov_on), 0, 'dp_ov_sync must release when TH_PERMIT=0');
+  m.st32(0xa32db38c, 3);
+  console.log('[pass] Test 6: IMG2 gray panel lifecycle (TFT, EVF, dp_yield_img2, TH_PERMIT, 13-reg restore)');
+}
+
+// --- Test 7: v5.1 Dual-Side Split-Screen Half-Frame Preview ---
+{
+  const e = createEnv();
+  m.st32(0xa32df2cc, 32); // SEC_READY bit 5
+  m.st32(syms.dp_dat_checked, 1);
+  m.st32(syms.dp_dat_ok, 1);
+  m.st32(syms.dp_a53_loaded, 1);
+  m.st8(0xa32a8749, 1);
+  e.addFnode(100);
+  e.files.set('C:\\DCIM\\100OMSYS\\P2040100.JPG', e.fakeJpg('OLD'));
+  e.setAspect(8);
+  m.st8(0x62920986, 8);
+  // Pre-seed half-width IMG1AREA1 (450 px) to verify atomic VSYNC swap inside ov_hold
+  m.st32(0x9bb9042c, ((98 + 450) << 16) | 450);
+  m.st32(0x9bb8842c, ((48 + 800) << 16) | 800);
+  e.execSub(syms.dp_bg_poll); // arm baseline=100 -> Shot 1 (READY_1)
+
+  // 7a. Shot 1 idle (READY_1): Left = Live (IMG1), Right = Matte Gray + centered card (IMG2)
+  assert.equal(m.ld32(syms.dp_split_on), 1, 'Shot 1 READY_1 must set dp_split_on=1');
+  assert.equal(m.ld32(syms.dp_gray_drawn), 1, 'Shot 1 must render matte gray canvas');
+  assert.equal(m.ld32(0x9bb90438) >>> 0, ((98 + 452) << 16) | 448, 'Shot 1 TFT IMG2 must be on RIGHT half');
+  assert.equal(m.ld32(0x9bb9042c) >>> 0, (98 << 16) | 450, 'Shot 1 atomic swap must put TFT IMG1 on LEFT half');
+  assert.equal(m.ld32(syms.dp_prev_buf) >>> 0, 0x80eb80eb, 'Shot 1 gray left-edge divider must be white');
+  assert.equal(m.ld32(syms.dp_prev_buf + 64) >>> 0, 0x80408040, 'Shot 1 panel must be YUV_GRAY');
+
+  // 7b. Shot 1 DIPP -> DMA copies 537,600 B preview, stamps badge, switches to Shot 2 (split=2)!
+  e.addFnode(101);
+  e.files.set('C:\\DCIM\\100OMSYS\\P2040101.JPG', e.fakeJpg('SPLIT_L'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  assert.equal(m.ld32(syms.dp_prev_ready), 1, 'dp_prev_ready must be 1 after DIPP');
+  assert.equal(m.ld32(syms.dp_gray_drawn), 0, 'dp_gray_drawn must clear when Shot 1 preview arrives');
+  assert.equal(m.ld32(syms.dp_split_on), 2, 'dp_split_on must be 2 in READY_2');
+  assert.equal(m.ld32(syms.dp_ov_on), 1);
+  assert.equal(m.ld32(0x9bb90394) >>> 0, ((syms.dp_prev_buf + 0x40000000) >>> 4), 'IMG2 must point to dp_prev_buf');
+  assert.equal(m.ld32(0x9bb903ac), 56, 'DMALD must be 56');
+  assert.equal(m.ld32(0x9bb903c4), 56, 'DMABN must be 56');
+  assert.equal(m.ld32(0x9bb90438) >>> 0, (98 << 16) | 448, 'Shot 2 TFT IMG2 must move to LEFT half');
+  assert.equal(m.ld32(0x9bb9043c) >>> 0, (8 << 16) | 600, 'TFT left-half AREA2');
+  assert.equal(m.ld32(0x9bb9042c) >>> 0, ((98 + 450) << 16) | 450, 'Shot 2 atomic swap must put TFT IMG1 on RIGHT half');
+  assert.equal(m.ld32(0x9bb90504), 0, 'TFT 1:1 unscaled IMG2RSZ1=0');
+  assert.equal(m.ld32(0x9bb90508), 4096, 'TFT RSZ2=4096');
+  assert.equal(m.ld32(0x9bb90510), 4096, 'TFT RSZ4=4096');
+  // Verify "2/2" badge rendered into 448x600 dp_prev_buf
+  const ppx = e.readBytes(syms.dp_prev_buf + 571 * 896, 128);
+  const buniq = new Set();
+  for (let i = 0; i < ppx.length; i += 4) buniq.add(ppx.readUInt32LE(i));
+  assert(buniq.size >= 3, `expected >=3 colors in badge area, got ${buniq.size}`);
+
+  // 7c. dp_th_tramp on TFT & EVF for mode 1 (LEFT live), mode 2 (RIGHT live), race-free LV entry (split=0, CR_A1=8)
+  const reqVa = 0x62006000;
+  const runTh = (dev, fmt, sw, sh, dw, dh, gui = 0x0108, split = 2, aspect = 8, movie = 0, thPermit = 3) => {
+    e.thCaptured.length = 0;
+    m.st32(0x603679e4, gui);
+    m.st32(0x62946da0, movie);
+    m.st32(0xa32db38c, thPermit);
+    m.st32(syms.dp_split_on, split);
+    m.st8(0x62920986, aspect);
+    const buf = Buffer.alloc(224, 0);
+    buf.writeUInt32LE(dev, 0);
+    buf.writeUInt32LE(fmt, 12);
+    buf.writeUInt32LE(0, 16);
+    buf.writeUInt16LE(sw, 48);
+    buf.writeUInt16LE(sh, 50);
+    buf.writeUInt16LE(dw, 52);
+    buf.writeUInt16LE(dh, 54);
+    e.writeBytes(reqVa, buf);
+    // Fake dp_th_resume as ret [d2,d3,a2,a3],76
+    e.writeBytes(0x601e9d90, Buffer.from([0xdf, 0xf0, 76]));
+    const tramp = 0x60000080;
+    const b = Buffer.alloc(7);
+    b[0] = 0xdd; b.writeInt32LE((syms.dp_th_tramp - tramp) | 0, 1); b[5] = 0xf0; b[6] = 76;
+    e.writeBytes(tramp, b);
+    R[4] = reqVa; R[SP] = STACK_TOP - 64; R[PC] = tramp;
+    for (let i = 0; i < 600 && R[PC] !== tramp + 7; i++) {
+      if (R[PC] === 0x601ee02f) {
+        e.thCaptured.push({
+          dev: m.ld32(R[4] + 0), fmt: m.ld32(R[4] + 12), rsz: m.ld32(R[4] + 16),
+          fx: m.ld16(R[4] + 40), fy: m.ld16(R[4] + 42),
+          sw: m.ld16(R[4] + 48), sh: m.ld16(R[4] + 50),
+          dw: m.ld16(R[4] + 52), dh: m.ld16(R[4] + 54),
+          tx: m.ld16(R[4] + 56), ty: m.ld16(R[4] + 58),
+        });
+      }
+      step();
+    }
+    assert.equal(R[PC], tramp + 7, 'dp_th_tramp did not return cleanly');
+    assert(e.readBytes(reqVa, 224).equals(buf), 'caller TH request MUST remain unmodified!');
+    assert.equal(e.thCaptured.length, 1);
+    return e.thCaptured[0];
+  };
+  // Shot 1 (split=1): LEFT live
+  const rTft1 = runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 1);
+  assert.deepEqual(
+    { fx: rTft1.fx, sw: rTft1.sw, dw: rTft1.dw, dh: rTft1.dh, tx: rTft1.tx, ty: rTft1.ty },
+    { fx: 314, sw: 810, dw: 450, dh: 600, tx: 0, ty: 0 },
+  );
+  const rEvf1 = runTh(2, 1, 1280, 960, 1600, 1200, 0x0108, 1);
+  assert.deepEqual(
+    { fx: rEvf1.fx, sw: rEvf1.sw, dw: rEvf1.dw, dh: rEvf1.dh, tx: rEvf1.tx, ty: rEvf1.ty },
+    { fx: 280, sw: 720, dw: 800, dh: 1066, tx: 0, ty: 66 },
+  );
+  // Shot 2 (split=2): RIGHT live
+  const rTft2 = runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 2);
+  assert.deepEqual(
+    { fx: rTft2.fx, sw: rTft2.sw, dw: rTft2.dw, dh: rTft2.dh, tx: rTft2.tx, ty: rTft2.ty },
+    { fx: 314, sw: 810, dw: 450, dh: 600, tx: 450, ty: 0 },
+  );
+  const rEvf2 = runTh(2, 1, 1280, 960, 1600, 1200, 0x0108, 2);
+  assert.deepEqual(
+    { fx: rEvf2.fx, sw: rEvf2.sw, dw: rEvf2.dw, dh: rEvf2.dh, tx: rEvf2.tx, ty: rEvf2.ty },
+    { fx: 280, sw: 720, dw: 800, dh: 1066, tx: 800, ty: 66 },
+  );
+  // Race-free LV entry (split=0, CR_A1=8, dat_ok=1)
+  m.st32(syms.dp_have_left, 0); m.st32(syms.dp_prev_ready, 0);
+  assert.equal(runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 0, 8).tx, 0, 'race-free entry Shot 1 -> tx=0');
+  assert.equal(runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 0, 8).dw, 450, 'race-free entry Shot 1 -> dw=450');
+  m.st32(syms.dp_have_left, 1); m.st32(syms.dp_prev_ready, 1);
+  assert.equal(runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 0, 8).tx, 450, 'race-free entry Shot 2 -> tx=450');
+  // Pass-through checks: MENU (0x0417), Movie (CR_M44=1), RecView (fmt=0), Mode 1 (CR_A1=1), TH_PERMIT=0
+  assert.equal(runTh(1, 1, 1440, 1080, 900, 600, 0x0417, 2, 8).dw, 900, 'MENU must pass through');
+  assert.equal(runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 2, 8, 1).dw, 900, 'Movie must pass through');
+  assert.equal(runTh(1, 0, 1440, 1080, 900, 600, 0x0108, 2, 8).dw, 900, 'RecView fmt=0 must pass through');
+  assert.equal(runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 0, 1).dw, 900, 'Mode 1 must pass through');
+  assert.equal(runTh(1, 1, 1440, 1080, 900, 600, 0x0108, 2, 8, 0, 0).dw, 900, 'TH_PERMIT=0 must pass through');
+  m.st32(0xa32db38c, 3);
+  m.st32(0x603679e4, 0x0108);
+  m.st32(0x62946da0, 0);
+  m.st8(0x62920986, 8);
+  m.st32(syms.dp_split_on, 2);
+
+  // 7d. dp_gvf hides center 3:4 frame lines (8 -> 1) when split_on=1 OR 2, restores (8 -> 9) when split_on=0
+  const checkGvf = (splitOn, expect) => {
+    m.st32(syms.dp_split_on, splitOn);
+    const v = 0x62003000;
+    m.st32(v, 0);
+    const tramp = 0x60000090;
+    const b = Buffer.alloc(7);
+    b[0] = 0xdd; b.writeInt32LE((syms.dp_gvf - tramp) | 0, 1); b[5] = 0xf0; b[6] = 28;
+    e.writeBytes(tramp, b);
+    R[0] = 269; R[4] = v; R[SP] = STACK_TOP - 64; R[PC] = tramp;
+    for (let i = 0; i < 200 && R[PC] !== tramp + 7; i++) {
+      if (R[PC] === 0x610f1346) { m.st32(R[4], 8); R[0] = 0; }
+      step();
+    }
+    assert.equal(m.ld32(v), expect);
+  };
+  checkGvf(0, 9);
+  checkGvf(1, 1);
+  checkGvf(2, 1);
+  m.st32(syms.dp_split_on, 2);
+
+  // 7e. Two-field EVF Shot 2 split preview geometry + atomic EVF IMG1AREA1 swap
+  m.st32(0x9bb90060, 0x10);
+  m.st32(0x9bb88060, 0x20);
+  m.st32(0x9bb88720, 0x00000000);
+  m.st8(0xa32c1f44, 2);
+  e.execSub(syms.dp_ov_sync, { d0: 4, d1: 100 }, 2_000_000, 'call24');
+  assert.equal(m.ld32(0x9bb88438) >>> 0, (48 << 16) | 798, 'two-field EVF Shot 2 left-half AREA1');
+  assert.equal(m.ld32(0x9bb8843c) >>> 0, ((33 + 41) << 16) | 533, 'two-field EVF split AREA2');
+  assert.equal(m.ld32(0x9bb88440) >>> 0, 74, 'two-field EVF split AREA3');
+  assert.equal(m.ld32(0x9bb88504), 0x11, 'EVF split IMG2RSZ1=0x11');
+  assert.equal(m.ld32(0x9bb88508), 2297, 'EVF split RSZ2');
+  assert.equal(m.ld32(0x9bb88510), 2296, 'two-field EVF split RSZ4');
+  assert.equal(m.ld32(0x9bb8842c) >>> 0, ((48 + 800) << 16) | 800, 'EVF Shot 2 atomic swap IMG1 right half');
+
+  // 7f. Shot 2 stitch switches straight back to Left-Live / Right-Gray (split=1) + DONE 100% card
+  m.st32(0x9bb88060, 0x10);
+  m.st32(0x9bb90060, 0x20);
+  m.st8(0xa32c1f44, 1);
+  e.resetTrace();
+  e.setPendingReport(true);
+  e.addFnode(102);
+  e.files.set('C:\\DCIM\\100OMSYS\\P2040102.JPG', e.fakeJpg('SPLIT_R'));
+  e.execSub(syms.dp_bg_poll);
+  assert.equal(m.ld32(syms.dp_split_on), 1, 'Shot 2 stitch/DONE must keep left-live/right-gray (split=1)');
+  assert.equal(m.ld32(syms.dp_prev_ready), 0, 'Shot 2 must clear dp_prev_ready');
+  assert.equal(m.ld32(syms.dp_gray_drawn), 1, 'DONE must render matte gray right panel');
+  assert.equal(m.ld32(0x9bb90438) >>> 0, ((98 + 452) << 16) | 448, 'DONE TFT IMG2 must be on RIGHT half');
+  assert.equal(m.ld32(0x9bb9042c) >>> 0, (98 << 16) | 450, 'DONE atomic swap must put TFT IMG1 on LEFT half');
+  assert.equal(e.dcfRegistered.length, 1);
+  assert.equal(e.getLockDepth(), 0);
+  console.log('[pass] Test 7: v5.1 Dual-Side Split-Screen (Shot 1 L-live/R-gray, Shot 2 L-frozen/R-live, atomic swap, race-free TH)');
+}
+
+// --- Test 8: v5.2 dp_gvl (8->1) + dp_ic_hook SCP cell/topbar swap + d1 preservation ---
+{
+  const e = createEnv();
+  const varVa = 0x62003000;
+  const gvlNextStub = 0x60000120;
+  const icNextStub = 0x60000140;
+  m.st32(syms.dp_gvl_next, gvlNextStub);
+  m.st32(syms.dp_ic_next, icNextStub);
+
+  // 8a. dp_gvl maps 8 -> 1 and tail-jumps to dp_gvl_next for XPan (6)
+  e.setAspect(8);
+  m.st8(0x62920986, 8);
+  m.st32(varVa, 0);
+  const tramp = 0x600000a0;
+  const b = Buffer.alloc(7);
+  b[0] = 0xdd; b.writeInt32LE((syms.dp_gvl - tramp) | 0, 1); b[5] = 0xf0; b[6] = 28;
+  e.writeBytes(tramp, b);
+  R[0] = 269; R[4] = varVa; R[SP] = STACK_TOP - 64; R[PC] = tramp;
+  for (let i = 0; i < 200 && R[PC] !== tramp + 7; i++) {
+    if (R[PC] === 0x610f1346) { m.st32(R[4], 8); R[0] = 0; }
+    step();
+  }
+  assert.equal(m.ld32(varVa), 1, 'dp_gvl must map 8 -> 1');
+
+  m.st8(0x62920986, 6);
+  R[0] = 269; R[4] = varVa; R[SP] = STACK_TOP - 64; R[PC] = syms.dp_gvl;
+  for (let i = 0; i < 20 && R[PC] !== gvlNextStub; i++) step();
+  assert.equal(R[PC], gvlNextStub, 'dp_gvl must tail-jump to dp_gvl_next for XPan (6)');
+
+  // 8b. dp_ic_hook swaps 5869/5919 -> 0x7fd2, 10939 -> 0x7fd1 (shooting only), preserves d1 on chain
+  const callIc = (id, guiClass = 1, aspect = 8) => {
+    m.st8(0x62920986, aspect);
+    m.st8(0x62000f00, guiClass);
+    e.writeBytes(icNextStub, Buffer.from([0xde, 0x00, 0x00])); // retf [],0
+    const icTramp = 0x600000c0;
+    const cb = Buffer.alloc(7);
+    cb[0] = 0xdd; cb.writeInt32LE((syms.dp_ic_hook - icTramp) | 0, 1); cb[5] = 0x00; cb[6] = 0x00;
+    e.writeBytes(icTramp, cb);
+    R[0] = id; R[1] = 0xdeadbeef; R[4] = 0; R[SP] = STACK_TOP - 64;
+    R[PC] = icTramp;
+    for (let i = 0; i < 120 && R[PC] !== icTramp + 7; i++) step();
+    assert.equal(R[PC], icTramp + 7, `dp_ic_hook did not return for id=${id}`);
+    return { a0: R[4] >>> 0, d1: R[1] >>> 0 };
+  };
+  assert.equal(callIc(0x7fd0).a0, syms.dp_ic_ent + 0);
+  assert.equal(callIc(0x7fd1).a0, syms.dp_ic_ent + 4);
+  assert.equal(callIc(0x7fd2).a0, syms.dp_ic_ent + 8);
+  assert.equal(callIc(5869, 1, 8).a0, syms.dp_ic_ent + 8, 'SCP cell 5869 -> 0x7fd2');
+  assert.equal(callIc(5919, 1, 8).a0, syms.dp_ic_ent + 8, 'SCP cell 5919 -> 0x7fd2');
+  assert.equal(callIc(10939, 1, 8).a0, syms.dp_ic_ent + 4, 'top-bar 10939 -> 0x7fd1 in shooting');
+  assert.deepEqual(callIc(10939, 5, 8), { a0: icNextStub, d1: 10939 }, 'Playback class 5 must NOT swap 10939 and must restore d1');
+  assert.deepEqual(callIc(5869, 1, 1), { a0: icNextStub, d1: 5869 }, 'Mode 1 must NOT swap 5869 and must restore d1');
+  console.log('[pass] Test 8: v5.2 dp_gvl (8->1) + dp_ic_hook SCP cell/topbar swap & d1 preservation');
+}
+
+// --- Test 9: v5.3 Touch-AF dp_gv (8->1) + Stitched Auto-Review (dp_recview_hook + full-screen IMG2) ---
+{
+  const e = createEnv();
+  const varVa = 0x62003000;
+  const gvNextStub = 0x60000160;
+  m.st32(syms.dp_gv_next, gvNextStub);
+
+  // 9a. dp_gv maps 8 -> 1 and tail-jumps to dp_gv_next for XPan (6)
+  e.setAspect(8);
+  m.st8(0x62920986, 8);
+  m.st32(varVa, 0);
+  const tramp = 0x600000d0;
+  const b = Buffer.alloc(7);
+  b[0] = 0xdd; b.writeInt32LE((syms.dp_gv - tramp) | 0, 1); b[5] = 0xf0; b[6] = 28;
+  e.writeBytes(tramp, b);
+  R[0] = 269; R[4] = varVa; R[SP] = STACK_TOP - 64; R[PC] = tramp;
+  for (let i = 0; i < 200 && R[PC] !== tramp + 7; i++) {
+    if (R[PC] === 0x610f1346) { m.st32(R[4], 8); R[0] = 0; }
+    step();
+  }
+  assert.equal(m.ld32(varVa), 1, 'dp_gv must map 8 -> 1');
+
+  m.st8(0x62920986, 6);
+  R[0] = 269; R[4] = varVa; R[SP] = STACK_TOP - 64; R[PC] = syms.dp_gv;
+  for (let i = 0; i < 20 && R[PC] !== gvNextStub; i++) step();
+  assert.equal(R[PC], gvNextStub, 'dp_gv must tail-jump to dp_gv_next for XPan (6)');
+
+  // 9b. dp_recview_hook suppresses single-shot RecView in mode 8 & records user config
+  const objVa = 0x62004000;
+  m.st32(objVa + 416, 4); // user stock RecView = 4 (e.g. 2s)
+  m.st32(0xa32df2cc, 32); // SEC_READY bit 5
+  const callRv = (aspect, movie = 0) => {
+    m.st8(0x62920986, aspect);
+    m.st32(0x62946da0, movie);
+    const rt = 0x600000e0;
+    const rb = Buffer.alloc(7);
+    rb[0] = 0xdd; rb.writeInt32LE((syms.dp_recview_hook - rt) | 0, 1); rb[5] = 0x00; rb[6] = 0x00;
+    e.writeBytes(rt, rb);
+    R[4] = objVa; R[0] = 99; R[SP] = STACK_TOP - 64; R[PC] = rt;
+    for (let i = 0; i < 60 && R[PC] !== rt + 7; i++) step();
+    assert.equal(R[PC], rt + 7);
+    return R[0];
+  };
+  assert.equal(callRv(1, 0), 4, 'Mode 1 must return stock RecView untouched');
+  assert.equal(callRv(8, 1), 4, 'Movie mode must return stock RecView untouched');
+  assert.equal(callRv(8, 0), 0, 'Diptych photo mode must suppress single-shot RecView');
+  assert.equal(m.ld32(syms.dp_recview_cfg), 4, 'dp_recview_cfg must latch stock RecView=4');
+
+  // 9c. Shot 2 stitch with dp_recview_cfg=4 shows full-screen 900x600 stitched review on TFT & 1600x1066 on EVF!
+  m.st32(syms.dp_dat_checked, 1);
+  m.st32(syms.dp_dat_ok, 1);
+  m.st32(syms.dp_a53_loaded, 1);
+  m.st8(0xa32a8749, 1);
+  e.setAspect(8);
+  m.st8(0x62920986, 8);
+  e.addFnode(100); e.files.set('C:\\DCIM\\100OMSYS\\P2040100.JPG', e.fakeJpg('OLD'));
+  e.execSub(syms.dp_bg_poll);
+  e.addFnode(101); e.files.set('C:\\DCIM\\100OMSYS\\P2040101.JPG', e.fakeJpg('REV_L'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  e.addFnode(102); e.files.set('C:\\DCIM\\100OMSYS\\P2040102.JPG', e.fakeJpg('REV_R'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  assert.equal(m.ld32(syms.dp_done_prev), 1, 'dp_done_prev must be 1 after Shot 2 stitch');
+  assert.equal(m.ld32(syms.dp_split_on), 1, 'dp_split_on stays 1 for left-live return');
+  assert.equal(m.ld32(0x9bb90438) >>> 0, (98 << 16) | 900, 'TFT full-screen review AREA1');
+  assert.equal(m.ld32(0x9bb9043c) >>> 0, (8 << 16) | 600, 'TFT full-screen review AREA2');
+  assert.equal(m.ld32(0x9bb903ac), 96, 'Review DMALD=96 (1536 B stride)');
+  assert.equal(m.ld32(0x9bb903c4), 96, 'Review DMABN=96');
+  assert.equal(m.ld32(0x9bb90508), 3494, 'TFT review RSZ2');
+  assert.equal(m.ld32(0x9bb90510), 3488, 'TFT review RSZ4');
+
+  // EVF progressive & two-field review geometry
+  m.st32(0x9bb90060, 0x10);
+  m.st32(0x9bb88060, 0x20);
+  m.st32(0x9bb88720, 0x01000000);
+  m.st8(0xa32c1f44, 2);
+  e.execSub(syms.dp_ov_sync, { d0: 6, d1: 100 }, 2_000_000, 'call24');
+  assert.equal(m.ld32(0x9bb88438) >>> 0, (48 << 16) | 1600, 'EVF review AREA1');
+  assert.equal(m.ld32(0x9bb8843c) >>> 0, ((41 + 66) << 16) | 1066, 'EVF progressive review AREA2');
+  assert.equal(m.ld32(0x9bb88508), 1964, 'EVF review RSZ2');
+  assert.equal(m.ld32(0x9bb88510), 1960, 'EVF progressive review RSZ4');
+
+  m.st32(0x9bb88720, 0x00000000); // two-field EVF
+  e.execSub(syms.dp_review_publish, { d0: 1 }, 2_000_000, 'call48');
+  assert.equal(m.ld32(0x9bb88440) >>> 0, 74, 'EVF two-field review AREA3');
+  assert.equal(m.ld32(0x9bb8843c) >>> 0, (74 << 16) | 533, 'EVF two-field review AREA2');
+  assert.equal(m.ld32(0x9bb88510), 1956, 'EVF two-field review RSZ4');
+
+  // Switch back to TFT & let dp_done_ticks expire -> returns to right-half matte gray panel!
+  m.st32(0x9bb88060, 0x10);
+  m.st32(0x9bb90060, 0x20);
+  m.st8(0xa32c1f44, 1);
+  for (let i = 0; i < 51; i++) e.execSub(syms.dp_bg_poll);
+  assert.equal(m.ld32(syms.dp_done_prev), 0, 'dp_done_prev must clear after review expires');
+  assert.equal(m.ld32(0x9bb90438) >>> 0, ((98 + 452) << 16) | 448, 'must return to right-half gray panel');
+  assert.equal(m.ld32(0x9bb903ac), 56, 'gray panel DMALD=56');
+
+  // 9d. When user has RecView OFF (dp_recview_cfg == 0), Shot 2 shows right-half gray DONE card (no full-screen review)
+  m.st32(syms.dp_recview_cfg, 0);
+  e.addFnode(103); e.files.set('C:\\DCIM\\100OMSYS\\P2040103.JPG', e.fakeJpg('OFF_L'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  e.addFnode(104); e.files.set('C:\\DCIM\\100OMSYS\\P2040104.JPG', e.fakeJpg('OFF_R'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  assert.equal(m.ld32(0x9bb90438) >>> 0, ((98 + 452) << 16) | 448, 'RecView OFF must show right-half gray DONE card');
+  assert.equal(m.ld32(0x9bb903ac), 56, 'RecView OFF DMALD=56');
+  assert.equal(e.getLockDepth(), 0);
+  console.log('[pass] Test 9: v5.3 Touch-AF dp_gv (8->1) + stitched auto-review (TFT/EVF, RecView gate)');
+}
+
+// --- Test 10: v5.4 dp_gc269 stack-safe tail-jump & 8->1 remap preserving d2, d3, a3 ---
+{
+  const e = createEnv();
+  const clientObj = 0x62007000;
+  const vtable = 0x62007100;
+  const getFn = 0x60000180;
+  const gcNextStub = 0x600001a0;
+  const outVa = 0x62007200;
+  m.st32(clientObj, vtable);
+  m.st32(vtable + 12, getFn);
+  m.st32(syms.dp_gc269_next, gcNextStub);
+  // getFn stub: writes curAspect to *a1 and returns via retf [],0
+  e.writeBytes(getFn, Buffer.from([0xde, 0x00, 0x00])); // retf [],0
+
+  // Case A: CR_A1 == 8 -> calls (12,*a0), remaps 8 -> 1, sets dp_is_diptych=1, preserves d2/d3/a3 & SP
+  e.setAspect(8);
+  m.st8(0x62920986, 8);
+  m.st32(outVa, 0);
+  m.st32(syms.dp_is_diptych, 0);
+  const spIn = STACK_TOP - 64;
+  const tramp = 0x600000f0;
+  const cb = Buffer.alloc(7);
+  cb[0] = 0xdd; cb.writeInt32LE((syms.dp_gc269 - tramp) | 0, 1); cb[5] = 0x00; cb[6] = 12;
+  e.writeBytes(tramp, cb);
+  R[0] = 0; R[2] = 0x11223344; R[3] = 0x55667788; R[4] = clientObj; R[5] = outVa; R[7] = 0x88776655;
+  R[SP] = spIn; R[PC] = tramp;
+  for (let i = 0; i < 120 && R[PC] !== tramp + 7; i++) {
+    if (R[PC] === getFn) {
+      assert.equal(R[0], 269, 'dp_gc269 must query setting 269');
+      m.st32(R[5], 8);
+    }
+    step();
+  }
+  assert.equal(R[PC], tramp + 7, 'dp_gc269 did not return cleanly for val=8');
+  assert.equal(R[SP], spIn, 'dp_gc269 must restore exact caller SP');
+  assert.equal(m.ld32(outVa), 1, 'dp_gc269 must remap 8 -> 1');
+  assert.equal(m.ld32(syms.dp_is_diptych), 1, 'dp_gc269 must set dp_is_diptych=1');
+  assert.equal(R[2] >>> 0, 0x11223344, 'dp_gc269 must preserve d2');
+  assert.equal(R[3] >>> 0, 0x55667788, 'dp_gc269 must preserve d3');
+  assert.equal(R[7] >>> 0, 0x88776655, 'dp_gc269 must preserve a3');
+
+  // Case B: CR_A1 == 6 (XPan) -> tail-jumps straight to dp_gc269_next with untouched SP & regs
+  m.st8(0x62920986, 6);
+  R[0] = 269; R[2] = 0xaabbccdd; R[3] = 0x13579bdf; R[4] = clientObj; R[5] = outVa; R[7] = 0x2468ace0;
+  R[SP] = spIn; R[PC] = syms.dp_gc269;
+  for (let i = 0; i < 20 && R[PC] !== gcNextStub; i++) step();
+  assert.equal(R[PC], gcNextStub, 'dp_gc269 must tail-jump to dp_gc269_next for XPan (6)');
+  assert.equal(R[SP], spIn, 'dp_gc269 tail-jump must leave SP untouched');
+  assert.equal(R[2] >>> 0, 0xaabbccdd);
+  assert.equal(R[3] >>> 0, 0x13579bdf);
+  assert.equal(R[7] >>> 0, 0x2468ace0);
+  assert.equal(R[4] >>> 0, clientObj);
+  assert.equal(R[5] >>> 0, outVa);
+  console.log('[pass] Test 10: v5.4 dp_gc269 stack-safe tail-jump & 8->1 remap (preserves d2,d3,a3,SP)');
+}
+
+// --- Test 11: v5.5 dp_za1 / dp_za2 CapThr_ThroughImage aspect hooks (8->1, Movie 10 passthrough, XPan tail-jump) ---
+{
+  const e = createEnv();
+  const crGar = 0x60c03559;
+  const cz1Back = 0x60c043a3;
+  const cz2Back = 0x60c02eb1;
+  const cz1Next = 0x600001c0;
+  const cz2Next = 0x600001d0;
+  m.st32(syms.dp_cz1_next, cz1Next);
+  m.st32(syms.dp_cz2_next, cz2Next);
+  // cr_gar stub: ret [d2],16
+  e.writeBytes(crGar, Buffer.from([0xdf, 0x80, 0x10]));
+
+  const cases = [
+    ['dp_za1', syms.dp_za1, cz1Back, cz1Next],
+    ['dp_za2', syms.dp_za2, cz2Back, cz2Next],
+  ];
+  for (const [name, entry, back, next] of cases) {
+    const spIn = STACK_TOP - 64;
+
+    // Case A: CR_A1 == 8, cr_gar returns 8 -> remaps to 1, preserves d2, d3 (0x43870000), a2, a3, SP
+    m.st8(0x62920986, 8);
+    R[0] = 0; R[1] = 0;
+    R[2] = 0x11223344; R[3] = 0x43870000; R[6] = 0x22334455; R[7] = 0x33445566;
+    R[SP] = spIn; R[PC] = entry;
+    for (let i = 0; i < 60 && R[PC] !== back; i++) {
+      if (R[PC] === crGar) R[0] = 8;
+      step();
+    }
+    assert.equal(R[PC], back, `${name} Case A did not reach back target`);
+    assert.equal(R[0] >>> 0, 1, `${name} Case A must remap 8 -> 1`);
+    assert.equal(R[2] >>> 0, 0x11223344, `${name} Case A must preserve d2`);
+    assert.equal(R[3] >>> 0, 0x43870000, `${name} Case A must preserve d3`);
+    assert.equal(R[6] >>> 0, 0x22334455, `${name} Case A must preserve a2`);
+    assert.equal(R[7] >>> 0, 0x33445566, `${name} Case A must preserve a3`);
+    assert.equal(R[SP], spIn, `${name} Case A must preserve SP`);
+
+    // Case B: CR_A1 == 8, Movie mode (cr_gar returns 10) -> stays 10 untouched
+    m.st8(0x62920986, 8);
+    R[0] = 0; R[1] = 0;
+    R[2] = 0x11223344; R[3] = 0x43870000; R[6] = 0x22334455; R[7] = 0x33445566;
+    R[SP] = spIn; R[PC] = entry;
+    for (let i = 0; i < 60 && R[PC] !== back; i++) {
+      if (R[PC] === crGar) R[0] = 10;
+      step();
+    }
+    assert.equal(R[PC], back, `${name} Case B did not reach back target`);
+    assert.equal(R[0] >>> 0, 10, `${name} Case B must keep Movie aspect 10`);
+    assert.equal(R[3] >>> 0, 0x43870000, `${name} Case B must preserve d3`);
+    assert.equal(R[SP], spIn, `${name} Case B must preserve SP`);
+
+    // Case C: CR_A1 == 6 (XPan) -> tail-jumps directly to next with untouched regs & SP
+    m.st8(0x62920986, 6);
+    R[0] = 0xdeadbeef; R[2] = 0xaabbccdd; R[3] = 0x43870000; R[6] = 0x55667788; R[7] = 0x99aabbcc;
+    R[SP] = spIn; R[PC] = entry;
+    for (let i = 0; i < 20 && R[PC] !== next; i++) step();
+    assert.equal(R[PC], next, `${name} Case C must tail-jump to next for XPan (6)`);
+    assert.equal(R[0] >>> 0, 0xdeadbeef, `${name} Case C must preserve d0`);
+    assert.equal(R[2] >>> 0, 0xaabbccdd, `${name} Case C must preserve d2`);
+    assert.equal(R[3] >>> 0, 0x43870000, `${name} Case C must preserve d3`);
+    assert.equal(R[6] >>> 0, 0x55667788, `${name} Case C must preserve a2`);
+    assert.equal(R[7] >>> 0, 0x99aabbcc, `${name} Case C must preserve a3`);
+    assert.equal(R[SP], spIn, `${name} Case C must preserve SP`);
+  }
+  console.log('[pass] Test 11: v5.5 dp_za1/dp_za2 CapThr aspect hooks (8->1, Movie 10, XPan tail-jump)');
 }
 
 console.log('[done] All MN10300 machine-code tests passed!');

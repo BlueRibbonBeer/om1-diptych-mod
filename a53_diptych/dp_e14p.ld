@@ -19,6 +19,16 @@ SECTIONS {
   /* Non-destructive VSC IMG2 commit & level trampolines for status/progress bar */
   .hook_dp_img2 0x60209455 : { *(.hook_dp_img2) }
   .hook_dp_lvl  0x602094e9 : { *(.hook_dp_lvl) }
+
+  /* TH Live View entry hook for true Tier-2 split-screen right-half viewport */
+  .hook_dp_th   0x601e9d88 : { *(.hook_dp_th) }
+
+  /* RecView setting getter hook: suppress single-shot RecView in Diptych mode */
+  .hook_dp_rv   0x60c0b624 : { *(.hook_dp_rv) }
+
+  /* Chained CapThr_ThroughImage aspect hooks (Touch-AF getMovableArea / startTouchAF / LV Zoom) */
+  .hook_cz1     0x60c0439e : { *(.hook_cz1) }
+  .hook_cz2     0x60c02eac : { *(.hook_cz2) }
 }
 
 /* Verified E14P Resume Targets */
@@ -33,6 +43,11 @@ dp_native_img2  = 0x6020945d;
 dp_native_skip  = 0x60209482;
 dp_native_lvl   = 0x602094ee;
 ov_hold         = 0x60207652;
+dp_th_dump      = 0x601ee02f;
+dp_th_resume    = 0x601e9d90;
+cr_gar          = 0x60c03559;
+cz1_back        = 0x60c043a3;
+cz2_back        = 0x60c02eb1;
 
 /* Verified E14P Globals */
 SEC_READY       = 0xa32df2cc;
@@ -46,6 +61,8 @@ DP_CR_BUF       = 0xa373d280;
 CR_A1           = 0x62920986;
 CR_M44          = 0x62946da0;
 GUI_STATE       = 0x603679e4;
+CR_GUI          = 0x603679cc;   /* pointer to GUI state class byte (<5 & !=3 shooting, 5..7 playback) */
+TH_PERMIT       = 0xa32db38c;   /* Live View TH permit mask: bit0=TFT(ch=2), bit1=EVF(ch=1) */
 EYE_WORD        = 0xa32c1f44;
 USCLK           = 0x98900284;
 

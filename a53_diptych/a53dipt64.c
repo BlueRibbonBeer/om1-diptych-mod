@@ -35,7 +35,14 @@ void *memset(void *dst, int c, size_t n);
 #define L_OFF         0x00000000ULL
 #define R_OFF         0x01000000ULL
 #define JPG_OFF       0x02000000ULL
+#define PREV_OFF      0x02f00000ULL
 #define CTRL_OFF      0x02ff0000ULL
+#define PREV_W        448
+#define PREV_H        600
+#define PREV_BYTES    ((size_t)PREV_W * PREV_H * 2u) /* 537,600 B, stride 896 B (7*128 B) */
+#define REV_W         768
+#define REV_H         512
+#define REV_BYTES     ((size_t)REV_W * REV_H * 2u)   /* 786,432 B, stride 1536 B (12*128 B) */
 #define IN_MAX_B      (16u * 1024u * 1024u)
 #define JPG_MAX_B     (15u * 1024u * 1024u)
 #define POOL_SZ_MIN   0x03000000ULL
@@ -2656,6 +2663,186 @@ static int save_lyuv_cache(const char *path, const struct lyuv_hdr *hdr, const u
 #endif
 }
 
+/* Downsample 2448x3264 YUV420 panel0 into 448x600 packed YUV422 (Y0 Cb Y1 Cr)
+ * using 4x4 area-averaged anti-aliased Y and 2x2 area-averaged Cb/Cr,
+ * with a crisp 2px white divider on the right edge (x = 446..447). */
+static void emit_left_preview_yuv422(const uint8_t *panel0, uint8_t *ddr_dst) {
+    const uint8_t *py  = panel0;
+    const uint8_t *pcb = panel0 + PANEL_Y_SZ;
+    const uint8_t *pcr = panel0 + PANEL_Y_SZ + PANEL_C_SZ;
+    uint8_t row[PREV_W * 2] __attribute__((aligned(64)));
+    for (int y = 0; y < PREV_H; y++) {
+        int sy0 = (y * PANEL_H) / PREV_H;
+        int sy1 = ((y + 1) * PANEL_H) / PREV_H;
+        if (sy1 >= PANEL_H) sy1 = PANEL_H - 1;
+        if (sy1 <= sy0) sy1 = (sy0 + 1 < PANEL_H) ? sy0 + 1 : sy0;
+        int dy = sy1 - sy0;
+        int ry0 = sy0;
+        int ry1 = sy0 + (dy * 1) / 4; if (ry1 >= PANEL_H) ry1 = PANEL_H - 1;
+        int ry2 = sy0 + (dy * 2) / 4; if (ry2 >= PANEL_H) ry2 = PANEL_H - 1;
+        int ry3 = sy0 + (dy * 3) / 4; if (ry3 >= PANEL_H) ry3 = PANEL_H - 1;
+        int cy0 = ry0 >> 1; if (cy0 >= PANEL_CH) cy0 = PANEL_CH - 1;
+        int cy1 = ry2 >> 1; if (cy1 >= PANEL_CH) cy1 = PANEL_CH - 1;
+        const uint8_t *yr0 = py + (size_t)ry0 * PANEL_W;
+        const uint8_t *yr1 = py + (size_t)ry1 * PANEL_W;
+        const uint8_t *yr2 = py + (size_t)ry2 * PANEL_W;
+        const uint8_t *yr3 = py + (size_t)ry3 * PANEL_W;
+        const uint8_t *cbr0 = pcb + (size_t)cy0 * PANEL_CW;
+        const uint8_t *cbr1 = pcb + (size_t)cy1 * PANEL_CW;
+        const uint8_t *crr0 = pcr + (size_t)cy0 * PANEL_CW;
+        const uint8_t *crr1 = pcr + (size_t)cy1 * PANEL_CW;
+        for (int x = 0; x < PREV_W; x += 2) {
+            if (x == PREV_W - 2) {
+                row[x * 2 + 0] = 235;
+                row[x * 2 + 1] = 128;
+                row[x * 2 + 2] = 235;
+                row[x * 2 + 3] = 128;
+            } else {
+                int sx0_l = (x * PANEL_W) / PREV_W;
+                int sx1_l = ((x + 1) * PANEL_W) / PREV_W;
+                if (sx1_l >= PANEL_W) sx1_l = PANEL_W - 1;
+                if (sx1_l <= sx0_l) sx1_l = (sx0_l + 1 < PANEL_W) ? sx0_l + 1 : sx0_l;
+                int dxl = sx1_l - sx0_l;
+                int lx0 = sx0_l;
+                int lx1 = sx0_l + (dxl * 1) / 4; if (lx1 >= PANEL_W) lx1 = PANEL_W - 1;
+                int lx2 = sx0_l + (dxl * 2) / 4; if (lx2 >= PANEL_W) lx2 = PANEL_W - 1;
+                int lx3 = sx0_l + (dxl * 3) / 4; if (lx3 >= PANEL_W) lx3 = PANEL_W - 1;
+                uint32_t sum0 =
+                    (uint32_t)yr0[lx0] + yr0[lx1] + yr0[lx2] + yr0[lx3] +
+                    (uint32_t)yr1[lx0] + yr1[lx1] + yr1[lx2] + yr1[lx3] +
+                    (uint32_t)yr2[lx0] + yr2[lx1] + yr2[lx2] + yr2[lx3] +
+                    (uint32_t)yr3[lx0] + yr3[lx1] + yr3[lx2] + yr3[lx3];
+
+                int sx0_r = ((x + 1) * PANEL_W) / PREV_W;
+                int sx1_r = ((x + 2) * PANEL_W) / PREV_W;
+                if (sx1_r >= PANEL_W) sx1_r = PANEL_W - 1;
+                if (sx1_r <= sx0_r) sx1_r = (sx0_r + 1 < PANEL_W) ? sx0_r + 1 : sx0_r;
+                int dxr = sx1_r - sx0_r;
+                int rx0 = sx0_r;
+                int rx1 = sx0_r + (dxr * 1) / 4; if (rx1 >= PANEL_W) rx1 = PANEL_W - 1;
+                int rx2 = sx0_r + (dxr * 2) / 4; if (rx2 >= PANEL_W) rx2 = PANEL_W - 1;
+                int rx3 = sx0_r + (dxr * 3) / 4; if (rx3 >= PANEL_W) rx3 = PANEL_W - 1;
+                uint32_t sum1 =
+                    (uint32_t)yr0[rx0] + yr0[rx1] + yr0[rx2] + yr0[rx3] +
+                    (uint32_t)yr1[rx0] + yr1[rx1] + yr1[rx2] + yr1[rx3] +
+                    (uint32_t)yr2[rx0] + yr2[rx1] + yr2[rx2] + yr2[rx3] +
+                    (uint32_t)yr3[rx0] + yr3[rx1] + yr3[rx2] + yr3[rx3];
+
+                int cx0 = sx0_l >> 1; if (cx0 >= PANEL_CW) cx0 = PANEL_CW - 1;
+                int cx1 = sx0_r >> 1; if (cx1 >= PANEL_CW) cx1 = PANEL_CW - 1;
+                uint32_t cb_sum = (uint32_t)cbr0[cx0] + cbr0[cx1] + cbr1[cx0] + cbr1[cx1];
+                uint32_t cr_sum = (uint32_t)crr0[cx0] + crr0[cx1] + crr1[cx0] + crr1[cx1];
+
+                row[x * 2 + 0] = (uint8_t)((sum0 + 8u) >> 4);
+                row[x * 2 + 1] = (uint8_t)((cb_sum + 2u) >> 2);
+                row[x * 2 + 2] = (uint8_t)((sum1 + 8u) >> 4);
+                row[x * 2 + 3] = (uint8_t)((cr_sum + 2u) >> 2);
+            }
+        }
+        if (ddr_dst) ddr_write_aligned(ddr_dst + (size_t)y * (PREV_W * 2), row, sizeof(row));
+    }
+}
+
+/* Downsample stitched 2-panel diptych into 768x512 packed YUV422 (exact 3:2)
+ * using 4x4 area-averaged anti-aliased Y and 2x2 area-averaged Cb/Cr,
+ * matching 5184x3456 with proportional white borders:
+ *   X: 14px border | 362px L | 16px gap | 362px R | 14px border  (768 px)
+ *   Y: 14px border | 484px panels | 14px border                  (512 px) */
+static void emit_stitched_review_yuv422(const uint8_t *panel0, const uint8_t *panel1, uint8_t *ddr_dst) {
+    if (!ddr_dst) return;
+    uint8_t row[REV_W * 2] __attribute__((aligned(64)));
+    for (int y = 0; y < REV_H; y++) {
+        if (y < 14 || y >= 498) {
+            for (int x = 0; x < REV_W; x += 2) {
+                row[x * 2 + 0] = 248;
+                row[x * 2 + 1] = 128;
+                row[x * 2 + 2] = 248;
+                row[x * 2 + 3] = 128;
+            }
+        } else {
+            int py_i = y - 14;
+            int sy0 = (py_i * PANEL_H) / 484;
+            int sy1 = ((py_i + 1) * PANEL_H) / 484;
+            if (sy1 >= PANEL_H) sy1 = PANEL_H - 1;
+            if (sy1 <= sy0) sy1 = (sy0 + 1 < PANEL_H) ? sy0 + 1 : sy0;
+            int dy = sy1 - sy0;
+            int ry0 = sy0;
+            int ry1 = sy0 + (dy * 1) / 4; if (ry1 >= PANEL_H) ry1 = PANEL_H - 1;
+            int ry2 = sy0 + (dy * 2) / 4; if (ry2 >= PANEL_H) ry2 = PANEL_H - 1;
+            int ry3 = sy0 + (dy * 3) / 4; if (ry3 >= PANEL_H) ry3 = PANEL_H - 1;
+            int cy0 = ry0 >> 1; if (cy0 >= PANEL_CH) cy0 = PANEL_CH - 1;
+            int cy1 = ry2 >> 1; if (cy1 >= PANEL_CH) cy1 = PANEL_CH - 1;
+            for (int x = 0; x < REV_W; x += 2) {
+                const uint8_t *src = NULL;
+                int px = 0;
+                if (x >= 14 && x < 376) {
+                    src = panel0;
+                    px = x - 14;
+                } else if (x >= 392 && x < 754) {
+                    src = panel1;
+                    px = x - 392;
+                }
+                if (!src) {
+                    row[x * 2 + 0] = 248;
+                    row[x * 2 + 1] = 128;
+                    row[x * 2 + 2] = 248;
+                    row[x * 2 + 3] = 128;
+                } else {
+                    const uint8_t *yr0 = src + (size_t)ry0 * PANEL_W;
+                    const uint8_t *yr1 = src + (size_t)ry1 * PANEL_W;
+                    const uint8_t *yr2 = src + (size_t)ry2 * PANEL_W;
+                    const uint8_t *yr3 = src + (size_t)ry3 * PANEL_W;
+                    const uint8_t *cbr0 = src + PANEL_Y_SZ + (size_t)cy0 * PANEL_CW;
+                    const uint8_t *cbr1 = src + PANEL_Y_SZ + (size_t)cy1 * PANEL_CW;
+                    const uint8_t *crr0 = src + PANEL_Y_SZ + PANEL_C_SZ + (size_t)cy0 * PANEL_CW;
+                    const uint8_t *crr1 = src + PANEL_Y_SZ + PANEL_C_SZ + (size_t)cy1 * PANEL_CW;
+
+                    int sx0_l = (px * PANEL_W) / 362;
+                    int sx1_l = ((px + 1) * PANEL_W) / 362;
+                    if (sx1_l >= PANEL_W) sx1_l = PANEL_W - 1;
+                    if (sx1_l <= sx0_l) sx1_l = (sx0_l + 1 < PANEL_W) ? sx0_l + 1 : sx0_l;
+                    int dxl = sx1_l - sx0_l;
+                    int lx0 = sx0_l;
+                    int lx1 = sx0_l + (dxl * 1) / 4; if (lx1 >= PANEL_W) lx1 = PANEL_W - 1;
+                    int lx2 = sx0_l + (dxl * 2) / 4; if (lx2 >= PANEL_W) lx2 = PANEL_W - 1;
+                    int lx3 = sx0_l + (dxl * 3) / 4; if (lx3 >= PANEL_W) lx3 = PANEL_W - 1;
+                    uint32_t sum0 =
+                        (uint32_t)yr0[lx0] + yr0[lx1] + yr0[lx2] + yr0[lx3] +
+                        (uint32_t)yr1[lx0] + yr1[lx1] + yr1[lx2] + yr1[lx3] +
+                        (uint32_t)yr2[lx0] + yr2[lx1] + yr2[lx2] + yr2[lx3] +
+                        (uint32_t)yr3[lx0] + yr3[lx1] + yr3[lx2] + yr3[lx3];
+
+                    int sx0_r = ((px + 1) * PANEL_W) / 362;
+                    int sx1_r = ((px + 2) * PANEL_W) / 362;
+                    if (sx1_r >= PANEL_W) sx1_r = PANEL_W - 1;
+                    if (sx1_r <= sx0_r) sx1_r = (sx0_r + 1 < PANEL_W) ? sx0_r + 1 : sx0_r;
+                    int dxr = sx1_r - sx0_r;
+                    int rx0 = sx0_r;
+                    int rx1 = sx0_r + (dxr * 1) / 4; if (rx1 >= PANEL_W) rx1 = PANEL_W - 1;
+                    int rx2 = sx0_r + (dxr * 2) / 4; if (rx2 >= PANEL_W) rx2 = PANEL_W - 1;
+                    int rx3 = sx0_r + (dxr * 3) / 4; if (rx3 >= PANEL_W) rx3 = PANEL_W - 1;
+                    uint32_t sum1 =
+                        (uint32_t)yr0[rx0] + yr0[rx1] + yr0[rx2] + yr0[rx3] +
+                        (uint32_t)yr1[rx0] + yr1[rx1] + yr1[rx2] + yr1[rx3] +
+                        (uint32_t)yr2[rx0] + yr2[rx1] + yr2[rx2] + yr2[rx3] +
+                        (uint32_t)yr3[rx0] + yr3[rx1] + yr3[rx2] + yr3[rx3];
+
+                    int cx0 = sx0_l >> 1; if (cx0 >= PANEL_CW) cx0 = PANEL_CW - 1;
+                    int cx1 = sx0_r >> 1; if (cx1 >= PANEL_CW) cx1 = PANEL_CW - 1;
+                    uint32_t cb_sum = (uint32_t)cbr0[cx0] + cbr0[cx1] + cbr1[cx0] + cbr1[cx1];
+                    uint32_t cr_sum = (uint32_t)crr0[cx0] + crr0[cx1] + crr1[cx0] + crr1[cx1];
+
+                    row[x * 2 + 0] = (uint8_t)((sum0 + 8u) >> 4);
+                    row[x * 2 + 1] = (uint8_t)((cb_sum + 2u) >> 2);
+                    row[x * 2 + 2] = (uint8_t)((sum1 + 8u) >> 4);
+                    row[x * 2 + 3] = (uint8_t)((cr_sum + 2u) >> 2);
+                }
+            }
+        }
+        ddr_write_aligned(ddr_dst + (size_t)y * (REV_W * 2), row, sizeof(row));
+    }
+}
+
 static int load_lyuv_cache(const char *path, struct lyuv_hdr *hdr, uint8_t *panel) {
 #ifdef HOST_BUILD
     FILE *f = fopen(path, "rb");
@@ -2908,11 +3095,23 @@ int c_main(int argc, char **argv) {
         r_u64((uint64_t)hdr.src_w); r_ch('x'); r_u64((uint64_t)hdr.src_h);
         r_ch('/'); r_u64((uint64_t)hdr.sub_mode); r_str("/o"); r_u64((uint64_t)hdr.ori_used);
         r_str(fast_l ? "/DRI" : "/SEQ");
-        r_str(" SAVE_L: "); r_ms1(us_save); r_str("ms TOTAL="); r_ms1(now_us() - t_all); r_str("ms\n");
+        r_str(" SAVE_L: "); r_ms1(us_save); r_str("ms");
+        if (!file_mode && ddr_zc) {
+            uint64_t tp0 = now_us();
+            emit_left_preview_yuv422(panel0, ddr + PREV_OFF);
+#ifndef HOST_BUILD
+            if (cvac_ok) dcache_clean_range_el0(ddr + PREV_OFF, PREV_BYTES);
+#endif
+            r_str(" PREV: "); r_ms1(now_us() - tp0); r_str("ms");
+        } else {
+            emit_left_preview_yuv422(panel0, NULL);
+        }
+        r_str(" TOTAL="); r_ms1(now_us() - t_all); r_str("ms\n");
         if (ddr_sync_ctrl) {
 #ifndef HOST_BUILD
             volatile uint32_t *u0 = (volatile uint32_t *)ddr_sync_ctrl;
             u0[9] = seq_id;
+            u0[10] = ddr_zc ? (uint32_t)PREV_BYTES : 0u;
             __asm__ volatile("dsb sy" ::: "memory");
             u0[8] = DIPT_MAGIC_PRE_OUT;
             __asm__ volatile("dsb sy" ::: "memory");
@@ -3096,10 +3295,15 @@ int c_main(int argc, char **argv) {
         }
     } else if (ddr_zc) {
 #ifndef HOST_BUILD
-        if (cvac_ok) dcache_clean_range_el0(dst_jpg, total_jpg);
+        emit_stitched_review_yuv422(panel[0], panel[1], ddr + PREV_OFF);
+        if (cvac_ok) {
+            dcache_clean_range_el0(dst_jpg, total_jpg);
+            dcache_clean_range_el0(ddr + PREV_OFF, REV_BYTES);
+        }
         volatile uint32_t *u0 = (volatile uint32_t *)ddr_sync_ctrl;
         u0[9] = (uint32_t)total_jpg;
         u0[10] = jpg_chk;
+        u0[11] = (uint32_t)REV_BYTES;
         __asm__ volatile("dsb sy" ::: "memory");
         u0[8] = DIPT_MAGIC_OUT;
         __asm__ volatile("dsb sy" ::: "memory");

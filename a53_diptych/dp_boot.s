@@ -38,12 +38,26 @@
 .section .hook_dp_lvl,"ax"
  jmp dp_lvl_tramp
 
+.section .hook_dp_th,"ax"
+ jmp dp_th_tramp
+ .byte 0xcb, 0xcb, 0xcb
+
+.section .hook_dp_rv,"ax"
+ jmp dp_recview_hook
+ .byte 0xcb, 0xcb
+
+.section .hook_cz1,"ax"
+ jmp dp_za1
+
+.section .hook_cz2,"ax"
+ jmp dp_za2
+
 .section .dp_boot,"ax"
  .balign 4
  .global dp_state_hdr
 dp_state_hdr:
  .long 0x54504944                  /* "DIPT" */
- .long 0x00670005                  /* A53 v4.0 */
+ .long 0x0067000b                  /* A53 v5.5 */
  .global dp_str_next
 dp_str_next:    .long 0
  .global dp_ic_next
@@ -58,6 +72,16 @@ dp_crb_next:    .long 0
 dp_gc269_next:  .long 0
  .global dp_gvf_next
 dp_gvf_next:    .long 0
+ .global dp_gvl_next
+dp_gvl_next:    .long 0
+ .global dp_gv_next
+dp_gv_next:     .long 0
+ .global dp_cz1_next
+dp_cz1_next:    .long 0
+ .global dp_cz2_next
+dp_cz2_next:    .long 0
+ .global dp_recview_cfg
+dp_recview_cfg: .long 0            /* captured stock RecView setting when entering Diptych */
  .global dp_tid
 dp_tid:         .long 0            /* worker task ID (0=not created, -1=failed, >0=running) */
  .global dp_is_diptych
@@ -72,6 +96,10 @@ dp_ov_ch:       .long 0            /* 1=EVF, 2=TFT */
 dp_ov_sadr0:    .long 0            /* DP_OV_BUF0_UC >> 4 */
  .global dp_ov_sadr1
 dp_ov_sadr1:    .long 0            /* DP_OV_BUF1_UC >> 4 */
+ .global dp_ov_sadr2
+dp_ov_sadr2:    .long 0            /* DP_PREV_BUF_UC >> 4 */
+ .global dp_split_on
+dp_split_on:    .long 0            /* 0=off, 1=left-live/right-gray, 2=left-shot1/right-live */
 
  .set DP_TID_UC,       dp_tid+0x40000000
  .set DP_IS_DIPT_UC,   dp_is_diptych+0x40000000
@@ -80,8 +108,11 @@ dp_ov_sadr1:    .long 0            /* DP_OV_BUF1_UC >> 4 */
  .set DP_OV_CH_UC,     dp_ov_ch+0x40000000
  .set DP_OV_SADR0_UC,  dp_ov_sadr0+0x40000000
  .set DP_OV_SADR1_UC,  dp_ov_sadr1+0x40000000
+ .set DP_OV_SADR2_UC,  dp_ov_sadr2+0x40000000
+ .set DP_SPLIT_ON_UC,  dp_split_on+0x40000000
+ .set DP_RECVIEW_CFG_UC, dp_recview_cfg+0x40000000
 
-/* Hook 0: OSD icon lookup (0x7fd0..0x7fd2) */
+/* Hook 0: OSD icon lookup (0x7fd0..0x7fd2 + live SCP cell / top-bar swap for Diptych 8) */
  .global dp_ic_hook
  .balign 2
 dp_ic_hook:
@@ -97,13 +128,42 @@ dp_ic_hook:
  add d1,a0
  retf [],0
 1:
+ movbu (CR_A1),d1
+ cmp DP_ASPECT_VAL,d1
+ bne 3f
+ mov (CR_M44),d1
+ cmp 1,d1
+ beq 3f
+ mov d0,d1
+ exthu d1
+ cmp 5869,d1                       /* IC_SC_43: SCP cell unselected */
+ beq 10f
+ cmp 5919,d1                       /* IC_SC2_43: SCP cell selected */
+ bne 2f
+10:
+ mov dp_ic_ent + 8,a0              /* 0x7fd2 (160x48 pure double-frame symbol) */
+ retf [],0
+2:
+ cmp 10939,d1                      /* IC_TB_43: top-bar icon (shooting only, never Playback!) */
+ bne 3f
+ mov (CR_GUI),a0
+ cmp 0,a0
+ beq 3f
+ movbu (a0),d1
+ cmp 5,d1
+ bcc 3f
+ cmp 3,d1
+ beq 3f
+ mov dp_ic_ent + 4,a0              /* 0x7fd1 (46x34 double-frame symbol) */
+ retf [],0
+3:
  mov d0,d1
  exthu d1
  mov (dp_ic_next),a0
  cmp 0,a0
- beq 2f
+ beq 4f
  jmp (a0)
-2:
+4:
  jmp ic_get_nz
 
 /* Hook 1: OSD string lookup (0x7f80..0x7f86) */
@@ -151,22 +211,23 @@ dp_spec_hook:
  movbu d0,(9,a3)
  jmp cr_spec_back
 
-/* Wrapper for 7 AF_Target_Actuator/viewer gc269_sites */
+/* Wrapper for AF_Target_Actuator/viewer gc269_sites (tail-jumps to cr_gc269 to preserve 12B frame!) */
  .global dp_gc269
  .balign 2
 dp_gc269:
- mov a1,(8,sp)
+ movbu (CR_A1),d1
+ cmp DP_ASPECT_VAL,d1
+ beq 1f
  mov (dp_gc269_next),a2
  cmp 0,a2
- beq 2f
- calls (a2)
- bra 3f
-2:
+ beq 1f
+ jmp (a2)
+1:
+ mov a1,(8,sp)
  mov (a0),a2
  mov (12,a2),a2
  mov 269,d0
  calls (a2)
-3:
  mov (8,sp),a1
  mov (a1),d1
  cmp DP_ASPECT_VAL,d1
@@ -200,10 +261,129 @@ dp_gvf:
  mov (a0),d1
  cmp DP_ASPECT_VAL,d1
  bne 2f
- mov 9,d1
+ mov (DP_SPLIT_ON_UC),d1
+ cmp 0,d1
+ beq 15f
+ mov 1,d1                          /* hide center 3:4 frame lines during split-screen! */
+ bra 16f
+15:
+ mov 9,d1                          /* native 3:4 center guide when split off */
+16:
  mov d1,(a0)
 2:
  ret [d2,d3,a2,a3],28
+
+/* Wrapper for 3 label_sites (SCP cell / top-bar label reads): maps 8 -> 1 (4:3)
+ * so dp_ic_hook can swap 5869/5919/10939 -> custom Diptych symbols. */
+ .global dp_gvl
+ .balign 2
+dp_gvl:
+ movbu (CR_A1),d1
+ cmp DP_ASPECT_VAL,d1
+ beq 1f
+ mov (dp_gvl_next),a2
+ cmp 0,a2
+ beq 1f
+ jmp (a2)
+1:
+ mov a0,(8,sp)
+ call gv_fn,[d2,d3,a2,a3],28
+ mov (8,sp),a0
+ mov (a0),d1
+ cmp DP_ASPECT_VAL,d1
+ bne 2f
+ mov 1,d1
+ mov d1,(a0)
+2:
+ ret [d2,d3,a2,a3],28
+
+/* Wrapper for 12 shooting-GUI gv_sites (incl. Touch-AF / AF-target reads):
+ * maps 8 -> 1 (4:3) when CR_A1 == 8; tail-jumps straight to cr_gv otherwise. */
+ .global dp_gv
+ .balign 2
+dp_gv:
+ movbu (CR_A1),d1
+ cmp DP_ASPECT_VAL,d1
+ beq 1f
+ mov (dp_gv_next),a2
+ cmp 0,a2
+ beq 1f
+ jmp (a2)
+1:
+ mov a0,(8,sp)
+ call gv_fn,[d2,d3,a2,a3],28
+ mov (8,sp),a0
+ mov (a0),d1
+ cmp DP_ASPECT_VAL,d1
+ bne 2f
+ mov 1,d1
+ mov d1,(a0)
+2:
+ ret [d2,d3,a2,a3],28
+
+/* Hook 10: CapThr_ThroughImage getMovableArea / startTouchAF aspect lookup (0x60c0439e, 5 B)
+ * Chained ahead of om1-color-mod cr_za1 (0x6034cde4).
+ * Remaps Diptych 8 -> 1 (4:3) so 0x60c04392 returns valid 4:3 bounds instead of NULL.
+ * Preserves d2, d3 (0x43870000 live!), a2, a3, and sp. */
+ .global dp_za1
+ .balign 2
+dp_za1:
+ movbu (CR_A1),d1
+ cmp DP_ASPECT_VAL,d1
+ beq 1f
+ mov (dp_cz1_next),a0
+ cmp 0,a0
+ beq 1f
+ jmp (a0)
+1:
+ call cr_gar,[d2],16
+ cmp DP_ASPECT_VAL,d0
+ bne 2f
+ mov 1,d0
+2:
+ jmp cz1_back
+
+/* Hook 11: CapThr_ThroughImage LV Zoom / Magnify aspect lookup (0x60c02eac, 5 B)
+ * Chained ahead of om1-color-mod cr_za2 (0x6034cdf5).
+ * Remaps Diptych 8 -> 1 (4:3); preserves d2, d3, a2, a3, and sp. */
+ .global dp_za2
+ .balign 2
+dp_za2:
+ movbu (CR_A1),d1
+ cmp DP_ASPECT_VAL,d1
+ beq 1f
+ mov (dp_cz2_next),a0
+ cmp 0,a0
+ beq 1f
+ jmp (a0)
+1:
+ call cr_gar,[d2],16
+ cmp DP_ASPECT_VAL,d0
+ bne 2f
+ mov 1,d0
+2:
+ jmp cz2_back
+
+/* Hook 9: RecView setting getter (0x60c0b624, 7 B: mov (416,a0),d0; retf [],0)
+ * In Diptych photo mode, record user's stock RecView setting into dp_recview_cfg
+ * and return 0 (OFF) so single-shot RecView does not interrupt Shot 1/Shot 2. */
+ .global dp_recview_hook
+ .balign 2
+dp_recview_hook:
+ mov (416,a0),d0
+ movbu (CR_A1),d1
+ cmp DP_ASPECT_VAL,d1
+ bne 1f
+ mov (CR_M44),d1
+ cmp 1,d1
+ beq 1f
+ mov (SEC_READY),d1
+ and 32,d1
+ beq 1f
+ mov d0,(DP_RECVIEW_CFG_UC)
+ clr d0
+1:
+ retf [],0
 
 /* Hook 3: Store M save guard (pass through to om1-color-mod chain) */
  .global dp_sin_hook
@@ -299,6 +479,20 @@ dp_img2_tramp:
  bne 2f
  jmp dp_commit_image
 1:
+ mov (SEC_READY),d2
+ and 32,d2
+ beq 3f
+ mov (DP_OV_ON_UC),d2
+ cmp 1,d2
+ bne 3f
+ mov (8,sp),d2
+ mov (DP_OV_CH_UC),a0
+ cmp a0,d2
+ bne 3f
+ jmp dp_yield_img2
+3:
+ mov (4,sp),a0
+ inc4 a0
  jmp dp_native_img2
 2:
  jmp dp_native_skip
@@ -328,6 +522,28 @@ dp_lvl_tramp:
 1:
  jmp dp_native_lvl
 
+/* Cold-boot-safe TH Live View hook trampoline (0x601e9d88, 8 B) */
+ .global dp_th_tramp
+ .balign 2
+dp_th_tramp:
+ mov (SEC_READY),d0
+ and 32,d0
+ beq dp_th_orig
+ mov (DP_SPLIT_ON_UC),d0
+ cmp 0,d0
+ bne 1f
+ movbu (CR_A1),d0
+ cmp DP_ASPECT_VAL,d0
+ bne dp_th_orig
+1:
+ jmp dp_th_split
+ .global dp_th_orig
+dp_th_orig:
+ mov a0,a3
+ mov 2,d0
+ call dp_th_dump,[d2,a2,a3],16
+ jmp dp_th_resume
+
 /* Custom icon descriptors (0x7fd0..0x7fd2) */
  .global dp_ic_ent
  .balign 4
@@ -350,7 +566,7 @@ dp_d2:
  .balign 4
 dp_str_tab:
  .long dp_s0, dp_s1, dp_s2, dp_s3, dp_s4, dp_s5, dp_s6
-dp_s0: .short 'D','i','p','t','y','c','h',' ','3',':','4',0
+dp_s0: .short '3',':','4',0x00d7,'2',0
 dp_s1: .short 'H','a','l','f','-','F','r','a','m','e',' ','1','/','2',0
 dp_s2: .short 'H','a','l','f','-','F','r','a','m','e',' ','2','/','2',0
 dp_s3: .short 'W','h','i','t','e',' ','G','a','p',0
