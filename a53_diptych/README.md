@@ -1,4 +1,4 @@
-# OM-1 II Ported (`E14P`) Half-Frame Diptych Mod — A53 + PlayDB/DCF Edition (`v5.7` 真机已验证)
+# OM-1 Dual-Lineage (`E14P` & `E143 v1.9`) Half-Frame Diptych Mod — A53 + PlayDB/DCF Edition (`v5.8`)
 
 本目录是 `E14P` 半格拼图 Mod 的完整实现，基于 `om1-color-mod` 的 E14P FS1 5p-crop 基线构建，实现：
 
@@ -27,7 +27,8 @@
 | `v5.4` | 预览/回看画质大升级：4×4 区域盒式滤波下采样，`PREV=448×600`（TFT 1:1 零缩放）与 `REV=768×512`；`DP_XFER_SZ` 收至 `128 KiB`，`dp_prev_buf` 扩至 `768 KiB`；修复 `dp_gc269` 栈帧尾跳 + 额外 7 处 AF/Touch-AF `gc269` 包装 + `JT 0x60e81f94[8]` | **清晰度真机已确认**（`LOAD_L=28.5 ms`, `DEC_R=973.0 ms`, `ENC_Q94=451.4 ms`, `TOTAL=1,453.3 ms`）；触控对焦仍无效 |
 | `v5.5` | 修复真机触控对焦（Touch-AF）：链式新增 `hook_cz1`（`0x60c0439e` → `dp_za1` → `0x6034cde4`）与 `hook_cz2`（`0x60c02eac` → `dp_za2` → `0x6034cdf5`），为 `CapThr_ThroughImage` 补上 `8 → 1` 映射 | 触控对焦与高清预览/回看均正常 |
 | `v5.6` | 修复两处显示缺陷：① 第 2 张合成完写入 `768×512`（1536 B stride）`REV` 与第 1 张写入预览前先 `dp_ov_release` 消隐 `IMG2`，并在 `dp_free_pool`/`dp_write_log` 之前先发布回放（RecView OFF 时跳过 `REV` DMA，`.Los_draw_gray` 从 `200`/`201` 返回灰底前先 `dp_ov_release`）；② 四层即时拦截 `CR_A1 != 8`（`dp_th_tramp`、`dp_commit_image`、`dp_ov_sync`、`dp_clock_hook` 与 `dp_prewarm_a53` 中途退出） | 消除右半屏短暂横条花屏；但 `dp_clock_hook` 暴露 `dp_ov_release` 栈帧重叠导致 OK 进 SCP 卡死重启 |
-| **`v5.7`** | **全量修复 9 个函数 MN10300 栈帧重叠**（`dp_ov_restore_locked`/`dp_ov_release` `16→24`、`dp_ov_publish` `32→48`、`dp_ov_text` `24→40`、`dp_ov_render`/`dp_ov_sync`/`dp_split_badge` `24→32`、`dp_read_exact` `24→32`、`dp_stream_file_to_ddr` `40→52`），同步更新全部调用点（静态审计 181 函数 / 235 调用：`0` 重叠 / `0` 不匹配） | **真机全通（OK 进超级菜单、横条花屏消除、`WARM A53` 切画幅即时退出均正常）** |
+| **`v5.7`** | 全量修复 9 个函数 MN10300 栈帧重叠（`dp_ov_restore_locked`/`dp_ov_release` `16→24`、`dp_ov_publish` `32→48`、`dp_ov_text` `24→40`、`dp_ov_render`/`dp_ov_sync`/`dp_split_badge` `24→32`、`dp_read_exact` `24→32`、`dp_stream_file_to_ddr` `40→52`），同步更新全部调用点（静态审计 181 函数 / 235 调用：`0` 重叠 / `0` 不匹配） | E14P 真机全通（OK 进超级菜单、横条花屏消除、`WARM A53` 切画幅即时退出均正常） |
+| **`v5.8`** | **双血统纯 Python 化**：新增原厂 OM-1 v1.9（`E143`）支持（`dp_e143.ld` + 32-bit `dp_dma_xfer` + `s2_pool_free` 帧 `32` + `dp_th_dump` 帧 `12`）、原版 `dp_ic_hook`/`dp_sin_hook` 兜底修复、双段重定位 `prebuilt.json`/`prebuilt_e143.json`、`build_diptych_mod.py` 与顶层 `patch_firmware.py`（支持原版 E14P、原版 E143 及衍生改版），并可无缝并入 `om1-color-mod` | `om-emu --sec-ready` + OK→SCP 在原版 E14P 与原版 E143 均通过（E143 `findings: []`、3/3 跨段全门控）；20/20 CPU 单测通过 |
 
 ---
 

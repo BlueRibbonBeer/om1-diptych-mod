@@ -1,6 +1,14 @@
-# OM-1 Mark II (E14P) 双联画交接｜2026-12-29｜`a53_diptych` v5.7 真机全通
+# OM-1 (E14P & E143 v1.9) 双联画交接｜2026-12-29｜`a53_diptych` v5.8 双血统纯 Python 版
 
-**当前最新真机已验证版本为 `v5.7`（版本头 `0x0067000d`），详细地址表、排障笔记与日志解码见 [`a53_diptych/README.md`](a53_diptych/README.md)。**
+**`v5.7` 已在 E14P 真机全通；`v5.8`（版本头 `0x0067000e`）在此基础上新增原版 `E14P`、原版 `E143 v1.9` 及衍生改版的纯 Python 支持，并已并入 `om1-color-mod`。详细地址表与排障笔记见 [`a53_diptych/README.md`](a53_diptych/README.md)。**
+
+## v5.8 新增与验证状态
+
+- **双血统纯 Python 注入**：新增 `a53_diptych/dp_e143.ld`、`asm_diptych.sh`、`prebuilt.json`、`prebuilt_e143.json`、`build_diptych_mod.py` 与顶层 `patch_firmware.py`。零 WSL 依赖即可同时支持原版 `OM1-2-PORT-VERSION.BIN`（E14P）、原版 `OLY_E_143_1900_0000_0000.BIN`（E143）及已打 `CCWheel-5P` / `Crop Modes` 的衍生改版。
+- **E143 关键 ABI 适配**：新增统一 `dp_dma_xfer` 封装（E143 32-bit `s2_dma_copy` `[d2,d3,a2,a3],56` vs E14P 64-bit `[d2,a2],64`），适配 `s2_pool_free`（帧 `32` vs `36`）与 `dp_th_dump`（`[a2,a3],12` vs `[d2,a2,a3],16`），并修复 `dp_ic_hook(0)` 与 `dp_sin_hook` 在原版 `next==0` 时的兜底分支（调用 `cr_ef`）。
+- **静态栈帧审计**：E14P 与 E143 均 `overlaps=0 mismatches=0 funcs=182 calls=237`，零 `exreg1`。
+- **MN10300 单元测试**：**20/20 通过**（含 Test 13 E143 分支与原版兜底校验）。
+- **`om-emu --sec-ready` + OK→SCP 回归**：原版 E14P 与原版 E143（`GUI_STATE @ 0x60368ba0 == 0x0108`，`findings: []`，3/3 跨段全门控）均通过，按 OK 干净进入超级菜单且 `DP_OV_ON` 清零。
 
 ## v5.7 真机已验证功能
 

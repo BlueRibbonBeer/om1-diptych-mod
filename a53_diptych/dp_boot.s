@@ -57,7 +57,7 @@
  .global dp_state_hdr
 dp_state_hdr:
  .long 0x54504944                  /* "DIPT" */
- .long 0x0067000d                  /* A53 v5.7 */
+ .long 0x0067000e                  /* A53 v5.8 */
  .global dp_str_next
 dp_str_next:    .long 0
  .global dp_ic_next
@@ -164,7 +164,12 @@ dp_ic_hook:
  beq 4f
  jmp (a0)
 4:
+ cmp 0,d1
+ beq 5f
  jmp ic_get_nz
+5:
+ mov 0,a0
+ retf [],0
 
 /* Hook 1: OSD string lookup (0x7f80..0x7f86) */
  .global dp_str_hook
@@ -396,6 +401,7 @@ dp_sin_hook:
 2:
  mov a1,(12,sp)
  mov a0,a3
+ call cr_ef,[],0
  jmp cr_sin_back
 
 /* Hook 4: Store M buf guard (rewrite 8 -> 1, checksum +14, hardware verified v0.5) */
@@ -569,7 +575,11 @@ dp_th_tramp:
 dp_th_orig:
  mov a0,a3
  mov 2,d0
+.ifdef TARGET_E143
+ call dp_th_dump,[a2,a3],12
+.else
  call dp_th_dump,[d2,a2,a3],16
+.endif
  jmp dp_th_resume
 
 /* Custom icon descriptors (0x7fd0..0x7fd2) */

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { R, SP, PC, resetCpu, step } from '../../om-emu/emu/src/core/cpu.mjs';
 import * as m from '../../om-emu/emu/src/core/mem.mjs';
 
-const BUILD = new URL('../build/a53-v57/', import.meta.url);
+const BUILD = new URL('../build/a53-v58/', import.meta.url);
 const readB = n => readFileSync(new URL(n, BUILD));
 const syms = Object.fromEntries(
   readB('symbols.txt').toString().trim().split(/\r?\n/).map(line => {
@@ -1527,6 +1527,106 @@ function createEnv() {
   assert.equal(m.ld32(syms.dp_split_on), 0, 'abort must clear dp_split_on');
   assert.equal(e2.getLockDepth(), 0);
   console.log('[pass] Test 12b: v5.6 Bug 2 (commit/th/clock_hook/ov_sync/prewarm abort on CR_A1!=8)');
+}
+
+// --- Test 13: v5.8 E143 v1.9 lineage + stock next==0 fallbacks (dp_ic_hook, dp_sin_hook, dp_dma_xfer, dp_free_pool, dp_th_orig) ---
+{
+  const E143_BUILD = new URL('../build/a53-v58/e143/', import.meta.url);
+  const readB3 = n => readFileSync(new URL(n, E143_BUILD));
+  const syms3 = Object.fromEntries(
+    readB3('symbols.txt').toString().trim().split(/\r?\n/).map(line => {
+      const [a, , name] = line.split(/\s+/);
+      return [name, parseInt(a, 16)];
+    }),
+  );
+  const boot3 = readB3('dp_boot.bin');
+  const ext3 = readB3('dp_ext.bin');
+  m.initMemory(128 << 20);
+  resetCpu(500_000_000);
+  m.addRegion({ base: 0x60000000, kind: m.K_RAM, off: m.DRAM_OFF, size: 128 << 20 });
+  m.addRegion({ base: 0xa0000000, kind: m.K_RAM, off: m.DRAM_OFF, size: 128 << 20 });
+  m.addRegion({ base: 0x9bb88000, kind: m.K_RAM, off: m.DRAM_OFF + 0x07f10000, size: 0x1000 });
+  m.addRegion({ base: 0x9bb90000, kind: m.K_RAM, off: m.DRAM_OFF + 0x07f20000, size: 0x1000 });
+  const wr = (va, buf) => {
+    const phys = (va >>> 0) >= 0xa0000000 ? (va >>> 0) - 0xa0000000 : (va >>> 0) - 0x60000000;
+    Buffer.from(m.buf, m.DRAM_OFF + phys, buf.length).set(buf);
+  };
+  wr(0x602f5000, boot3);
+  wr(0x60f29000, ext3);
+
+  // Stubs with EXACT E143 v1.9 ret masks/frames!
+  const E143_STUBS = [
+    [0x604afe59, 0xf0, 56], // s2_dma_copy (32-bit, frame 56!)
+    [0x6056c108, 0xf0, 32], // s2_pool_free (frame 32!)
+    [0x601e9124, 0x30, 12], // dp_th_dump ([a2,a3],12!)
+    [0x60060379, 0x00, 0],  // cr_ef (retf [],0)
+    [0x60074ede, 0x80, 8],  // LOCK
+    [0x60074f27, 0x80, 8],  // UNLOCK
+    [0x602014d7, 0xc0, 8],  // ov_hold (retf)
+  ];
+  for (const [va, mask, frame] of E143_STUBS) {
+    const op = (va === 0x60060379 || va === 0x602014d7) ? 0xde : 0xdf;
+    wr(va, Buffer.from([op, mask, frame]));
+  }
+  wr(0x610dc00e, Buffer.from([0xde, 0x00, 0x00])); // ic_get_nz
+  wr(0x60060605, Buffer.from([0xdf, 0x00, 0x10])); // cr_sin_back (ret [],16 — pops caller frame)
+  wr(0x601e4f75, Buffer.from([0xdf, 0xf0, 76]));   // dp_th_resume
+
+  // 13a. dp_ic_hook stock fallback (dp_ic_next == 0): d0==0 -> a0=0; d0==1234 -> ic_get_nz
+  m.st32(syms3.dp_ic_next, 0);
+  m.st8(0x62920986, 1);
+  const tr = 0x60000040;
+  const callIt = (entry, regs = {}, fsz = 0) => {
+    const b = Buffer.alloc(7);
+    b[0] = 0xdd; b.writeInt32LE((entry - tr) | 0, 1); b[5] = fsz ? 0xf0 : 0x00; b[6] = fsz;
+    wr(tr, b);
+    R[0] = regs.d0 ?? 0; R[1] = regs.d1 ?? 0; R[4] = regs.a0 ?? 0; R[5] = regs.a1 ?? 0;
+    R[SP] = STACK_TOP - 64; R[PC] = tr;
+    let hits = [];
+    for (let i = 0; i < 200 && R[PC] !== tr + 7; i++) {
+      hits.push(R[PC] >>> 0);
+      if (R[PC] === 0x604afe59) {
+        assert.equal(R[5] >>> 0, 0x62001000, 'E143 s2_dma_copy src must be a1');
+        assert.equal(R[4] >>> 0, 0x62002000, 'E143 s2_dma_copy dst must be a0');
+        assert.equal(R[0] >>> 0, 256, 'E143 s2_dma_copy len must be d0');
+        R[0] = 0;
+      }
+      if (R[PC] === 0x60074ede) R[0] = 0x55aa;
+      step();
+    }
+    assert.equal(R[PC], tr + 7, `call 0x${entry.toString(16)} did not return`);
+    return { d0: R[0] >>> 0, d1: R[1] >>> 0, a0: R[4] >>> 0, hits };
+  };
+  const r0 = callIt(syms3.dp_ic_hook, { d0: 0, a0: 0xdead });
+  assert.equal(r0.a0, 0, 'E143 dp_ic_hook(0) with next==0 must return a0=0');
+  assert(!r0.hits.includes(0x610dc00e), 'E143 dp_ic_hook(0) must NOT jump to ic_get_nz');
+  const r1 = callIt(syms3.dp_ic_hook, { d0: 1234 });
+  assert(r1.hits.includes(0x610dc00e), 'E143 dp_ic_hook(1234) with next==0 must jump to ic_get_nz');
+
+  // 13b. dp_sin_hook stock fallback (dp_crs_next == 0) must call cr_ef (0x60060379) then cr_sin_back
+  m.st32(syms3.dp_crs_next, 0);
+  const rSin = callIt(syms3.dp_sin_hook, { a0: 0x62003000, a1: 0x62004000 }, 16);
+  assert(rSin.hits.includes(0x60060379), 'E143 dp_sin_hook with next==0 must call cr_ef');
+  assert(rSin.hits.includes(0x60060605), 'E143 dp_sin_hook with next==0 must jump to cr_sin_back');
+
+  // 13c. E143 dp_dma_xfer invokes 32-bit s2_dma_copy [d2,d3,a2,a3],56
+  const rDma = callIt(syms3.dp_dma_xfer, { a1: 0x62001000, a0: 0x62002000, d0: 256 }, 32);
+  assert.equal(rDma.d0, 0);
+  assert(rDma.hits.includes(0x604afe59), 'E143 dp_dma_xfer must call 0x604afe59');
+
+  // 13d. E143 dp_th_orig invokes dp_th_dump [a2,a3],12 then dp_th_resume
+  const rTh = callIt(syms3.dp_th_orig, { a0: 0x62005000 }, 76);
+  assert(rTh.hits.includes(0x601e9124), 'E143 dp_th_orig must call dp_th_dump 0x601e9124');
+  assert(rTh.hits.includes(0x601e4f75), 'E143 dp_th_orig must jump to dp_th_resume 0x601e4f75');
+
+  // 13e. E143 dp_free_pool invokes s2_pool_free [d2,d3,a2,a3],32
+  m.st32(syms3.dp_pool_cur, 0x63000000);
+  m.st32(syms3.dp_pool_id, 10);
+  const rFp = callIt(syms3.dp_free_pool, {}, 36);
+  assert(rFp.hits.includes(0x6056c108), 'E143 dp_free_pool must call 0x6056c108');
+  assert.equal(m.ld32(syms3.dp_pool_cur), 0);
+
+  console.log('[pass] Test 13: v5.8 E143 v1.9 lineage (stock fallbacks, 32-bit DMA, pool_free 32, th_dump 12)');
 }
 
 console.log('[done] All MN10300 machine-code tests passed!');

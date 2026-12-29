@@ -36,6 +36,7 @@ ic_get_nz       = 0x610e9073;
 str_lang        = 0x610e9115;
 str_back        = 0x610e9104;
 cr_spec_back    = 0x611bb3f1;
+cr_ef           = 0x60060f80;
 cr_sin_back     = 0x6006120c;
 cr_sbuf_back    = 0x60061295;
 clock_back      = 0x610f0abd;

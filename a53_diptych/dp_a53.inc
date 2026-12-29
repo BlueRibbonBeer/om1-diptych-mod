@@ -590,20 +590,12 @@ dp_stream_file_to_ddr:
  cmp 0,d0
  ble .Lsf_close_ok
  mov d0,(16,sp)                      /* got */
- /* E14P 64-bit s2_dma_copy: uncached dp_xfer_uc -> cur_ddr (zero FLUSH!) */
- add -32,sp
- mov dp_xfer_uc,d0
- mov d0,(4,sp)
- clr d0
- mov d0,(8,sp)
- mov (36,sp),a0                      /* cur_ddr = old (4,sp) */
- mov 0,a1
- mov (48,sp),d0                      /* got = old (16,sp) */
+ mov dp_xfer_uc,a1
+ mov (4,sp),a0                       /* cur_ddr */
+ mov (16,sp),d0                      /* got */
  add 63,d0
  and 0xffffffc0,d0                   /* round DMA length up to 64 B */
- call s2_dma_copy,[d2,a2],64
- add 32,sp
- exthu d0
+ call dp_dma_xfer,[d2,d3,a2,a3],32
  cmp 0,d0
  bne .Lsf_close_err
  mov (16,sp),d0
@@ -679,11 +671,34 @@ dp_free_pool:
  clr d1
  mov dp_pool_name,a0
  mov (DP_POOL_ID_UC),a1
+.ifdef TARGET_E143
+ call s2_pool_free,[d2,d3,a2,a3],32
+.else
  call s2_pool_free,[d2,d3,a2,a3],36
+.endif
  clr d0
  mov d0,(DP_POOL_CUR_UC)
 1:
  ret [d2,d3,a2,a3],36
+
+/* =========================================================================
+ * Helper: lineage-aware DMA transfer (a1=src, a0=dst, d0=len_aligned64)
+ * Returns: d0 = u16 status (0 = ok)
+ * ========================================================================= */
+dp_dma_xfer:
+.ifdef TARGET_E143
+ call s2_dma_copy,[d2,d3,a2,a3],56
+ exthu d0
+ ret [d2,d3,a2,a3],32
+.else
+ mov a1,(4,sp)
+ clr d1
+ mov d1,(8,sp)
+ mov 0,a1
+ call s2_dma_copy,[d2,a2],64
+ exthu d0
+ ret [d2,d3,a2,a3],32
+.endif
 
 /* =========================================================================
  * Helper: push dp_ctrl_uc -> load DAT/pwr if cold -> RPC CPU1 -> pull ctrl
@@ -691,18 +706,11 @@ dp_free_pool:
  * ========================================================================= */
 dp_exec_ctrl_rpc:
  call FLUSH,[d2,d3],16
- add -32,sp
- mov dp_ctrl_uc,d0
- mov d0,(4,sp)
- clr d0
- mov d0,(8,sp)
+ mov dp_ctrl_uc,a1
  mov (DP_POOL_CUR_UC),a0
  add DP_CTRL_OFF,a0
- mov 0,a1
  mov 256,d0
- call s2_dma_copy,[d2,a2],64
- add 32,sp
- exthu d0
+ call dp_dma_xfer,[d2,d3,a2,a3],32
  cmp 0,d0
  bne .Lrpc_err
  mov dp_diag_uc,a3
@@ -820,17 +828,11 @@ dp_exec_ctrl_rpc:
 7:
  clr d0
  mov d0,(DP_RPC_UI_ST_UC)
- add -32,sp
- mov (DP_POOL_CUR_UC),d0
- add DP_CTRL_OFF,d0
- mov d0,(4,sp)
- clr d0
- mov d0,(8,sp)
+ mov (DP_POOL_CUR_UC),a1
+ add DP_CTRL_OFF,a1
  mov dp_ctrl_uc,a0
- mov 0,a1
  mov 256,d0
- call s2_dma_copy,[d2,a2],64
- add 32,sp
+ call dp_dma_xfer,[d2,d3,a2,a3],32
  mov dp_diag_uc,a3
  mov 8,d0
  mov d0,(0,a3)                       /* D0 = 8: c1 done + ctrl pulled */
@@ -1048,18 +1050,11 @@ dp_predecode_left:
  call dp_ov_release,[d2,d3,a2,a3],24
  clr d0
  mov d0,(DP_GRAY_DRAWN_UC)
- add -32,sp
- mov (DP_POOL_CUR_UC),d0
- add DP_PREV_OFF,d0
- mov d0,(4,sp)
- clr d0
- mov d0,(8,sp)
+ mov (DP_POOL_CUR_UC),a1
+ add DP_PREV_OFF,a1
  mov DP_PREV_BUF_UC,a0
- mov 0,a1
  mov DP_PREV_BYTES,d0
- call s2_dma_copy,[d2,a2],64
- add 32,sp
- exthu d0
+ call dp_dma_xfer,[d2,d3,a2,a3],32
  cmp 0,d0
  bne .Lpd_skip_prev
  call dp_split_badge,[d2,d3,a2,a3],32
@@ -1284,18 +1279,11 @@ dp_stitch_pair:
  call dp_ov_release,[d2,d3,a2,a3],24
  clr d0
  mov d0,(DP_GRAY_DRAWN_UC)
- add -32,sp
- mov (DP_POOL_CUR_UC),d0
- add DP_PREV_OFF,d0
- mov d0,(4,sp)
- clr d0
- mov d0,(8,sp)
+ mov (DP_POOL_CUR_UC),a1
+ add DP_PREV_OFF,a1
  mov DP_PREV_BUF_UC,a0
- mov 0,a1
  mov DP_REV_BYTES,d0
- call s2_dma_copy,[d2,a2],64
- add 32,sp
- exthu d0
+ call dp_dma_xfer,[d2,d3,a2,a3],32
  cmp 0,d0
  bne .Lsp_skip_rev
  mov 1,d0
@@ -1444,15 +1432,9 @@ dp_save_dcf_jpg:
  mov d3,d0
  add 63,d0
  and 0xffffffc0,d0                   /* round DMA len up to 64 B */
- add -32,sp
- mov (48,sp),d1                      /* cur_src = old (16,sp) */
- mov d1,(4,sp)
- clr d1
- mov d1,(8,sp)
+ mov (16,sp),a1                      /* cur_src */
  mov dp_xfer_uc,a0
- mov 0,a1
- call s2_dma_copy,[d2,a2],64
- add 32,sp
+ call dp_dma_xfer,[d2,d3,a2,a3],32
  mov dp_xfer_uc,a0
  mov 1,d0
  mov (20,sp),d1
