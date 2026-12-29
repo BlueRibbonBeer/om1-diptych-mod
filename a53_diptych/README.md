@@ -1,4 +1,4 @@
-# OM-1 II Ported (`E14P`) Half-Frame Diptych Mod — A53 + PlayDB/DCF Edition (`v5.5` 真机已验证)
+# OM-1 II Ported (`E14P`) Half-Frame Diptych Mod — A53 + PlayDB/DCF Edition (`v5.7` 真机已验证)
 
 本目录是 `E14P` 半格拼图 Mod 的完整实现，基于 `om1-color-mod` 的 E14P FS1 5p-crop 基线构建，实现：
 
@@ -25,7 +25,9 @@
 | `v5.2` | 修复菜单背景透视实时取景、定制 `[ ] [ ]` 图标（`dp_ic_hook` + `dp_gvl` + `diptych_icons.json`）、画幅名精简为 `3:4×2`（`0x7f80`）、屏蔽单张 RecView（`dp_recview_hook @ 0x60c0b624`） | 真机 UI/菜单/图标正常 |
 | `v5.3` | 新增合成后 `IMG2` 自动回看（`dp_review_publish`，门控用户原 `dp_recview_cfg`）+ `dp_gv`（`8 → 1`）12 处拍摄 GUI 重映射 | 自动回看生效 |
 | `v5.4` | 预览/回看画质大升级：4×4 区域盒式滤波下采样，`PREV=448×600`（TFT 1:1 零缩放）与 `REV=768×512`；`DP_XFER_SZ` 收至 `128 KiB`，`dp_prev_buf` 扩至 `768 KiB`；修复 `dp_gc269` 栈帧尾跳 + 额外 7 处 AF/Touch-AF `gc269` 包装 + `JT 0x60e81f94[8]` | **清晰度真机已确认**（`LOAD_L=28.5 ms`, `DEC_R=973.0 ms`, `ENC_Q94=451.4 ms`, `TOTAL=1,453.3 ms`）；触控对焦仍无效 |
-| **`v5.5`** | **修复真机触控对焦（Touch-AF）**：链式新增 `hook_cz1`（`0x60c0439e` → `dp_za1` → `0x6034cde4`）与 `hook_cz2`（`0x60c02eac` → `dp_za2` → `0x6034cdf5`），为 `CapThr_ThroughImage` 补上 `8 → 1` 映射 | **真机已验证（触控对焦与高清预览/回看均正常）** |
+| `v5.5` | 修复真机触控对焦（Touch-AF）：链式新增 `hook_cz1`（`0x60c0439e` → `dp_za1` → `0x6034cde4`）与 `hook_cz2`（`0x60c02eac` → `dp_za2` → `0x6034cdf5`），为 `CapThr_ThroughImage` 补上 `8 → 1` 映射 | 触控对焦与高清预览/回看均正常 |
+| `v5.6` | 修复两处显示缺陷：① 第 2 张合成完写入 `768×512`（1536 B stride）`REV` 与第 1 张写入预览前先 `dp_ov_release` 消隐 `IMG2`，并在 `dp_free_pool`/`dp_write_log` 之前先发布回放（RecView OFF 时跳过 `REV` DMA，`.Los_draw_gray` 从 `200`/`201` 返回灰底前先 `dp_ov_release`）；② 四层即时拦截 `CR_A1 != 8`（`dp_th_tramp`、`dp_commit_image`、`dp_ov_sync`、`dp_clock_hook` 与 `dp_prewarm_a53` 中途退出） | 消除右半屏短暂横条花屏；但 `dp_clock_hook` 暴露 `dp_ov_release` 栈帧重叠导致 OK 进 SCP 卡死重启 |
+| **`v5.7`** | **全量修复 9 个函数 MN10300 栈帧重叠**（`dp_ov_restore_locked`/`dp_ov_release` `16→24`、`dp_ov_publish` `32→48`、`dp_ov_text` `24→40`、`dp_ov_render`/`dp_ov_sync`/`dp_split_badge` `24→32`、`dp_read_exact` `24→32`、`dp_stream_file_to_ddr` `40→52`），同步更新全部调用点（静态审计 181 函数 / 235 调用：`0` 重叠 / `0` 不匹配） | **真机全通（OK 进超级菜单、横条花屏消除、`WARM A53` 切画幅即时退出均正常）** |
 
 ---
 
@@ -72,18 +74,21 @@
 4. **合成自动回看与原厂相册回放的区别**
    - 拼图模式下 `dp_recview_hook` 临时屏蔽原厂单张 RecView（同时保存用户原始设定 `dp_recview_cfg`），避免第 1/2 张各自弹出未拼接原图并与半屏取景冲突。
    - 第 2 张合成完毕后，A53 同步生成 `768×512` 预览，通过 `dp_review_publish` 直接显示在**实时取景硬件 `IMG2` 叠加层**（持续约 2.5 s 后回到下一组半屏取景），不离开取景状态；若需放大、翻页或删除，按机身 **回放键（▶）** 进相册即可查看已注册进 PlayDB 的全尺寸 `5184×3456` JPEG。
+5. **MN10300 `call target,[regs],F` 栈帧重叠陷阱（`v5.7` 根因）**
+   - `call target,[d2,d3,a2,a3],F` 将返回地址存于 `(old_sp)`，保存的 `N` 个寄存器位于 `[F - 4*N .. F - 4]`；而函数内任意嵌套 `call` 会覆盖 `(0,sp)`，局部变量通常从 `(4,sp)` 起写。
+   - 因此任何含嵌套 `call` 或局部变量的函数必须满足 `F - 4*N >= max_local_end`（有嵌套 `call` 时至少 `>= 4`）。`v5.6` 在 `dp_clock_hook` 中调用原 `F=16` 的 `dp_ov_release` 时，`call UNLOCK` 将返回地址 `0x60f656a9` 覆写进保存的 `a3`，返回 GUI 主循环后在 `0x61280698: mov (a3),d1` 触发 trap reason=3（未对齐数据访问）导致卡死重启。`v5.7` 通过静态审计将全部 9 个重叠函数一次修清。
 
 ---
 
-## v5.5 内存布局与发布产物（`out/to-card-a53-v55/`）
+## v5.7 内存布局与发布产物（`out/to-card-a53-v57/`）
 
-- `.dp_boot`：`0x60310b40..0x60311074`（`1,332 B / 2,640 B`，Section 1，`END1` 不变）
+- `.dp_boot`：`0x60310b40..0x603110cc`（`1,420 B / 2,640 B`，Section 1，`END1` 不变）
 - 菜单表与图标：`0x6070b400..0x6070c5f0`（`4,588 B`，Section 2，`END2` 推进）
-- `.dp_ext`：`0x60f42000..0x6102f800`（`972,800 B / 995,328 B`，Section 6，`END6` 推进）
+- `.dp_ext`：`0x60f42000..0x6102fa00`（`973,312 B / 995,328 B`，Section 6，`END6` 推进）
 
 | SD 卡目标路径 | 大小 | SHA-256 |
 | --- | ---: | --- |
-| `DCOLYMP/E1439999.BIN` | 240,517,120 B | `65cb8db5f48a73b4c643a96f4a411796148a3b6726d95db2d06649b9adbbc271` |
+| `DCOLYMP/E1439999.BIN` | 240,517,120 B | `e0bebdd38c80b81a9d12c9116acef2e66dd87b0be2dcd8e5f97c697ef2dc8984` |
 | `DIPTYCH/DIPTA53.DAT` | 44,581 B | `148ce3f2f6ab6184a01ab1442f9bf5b7da0a28fb56a71922790d3829b120e423` |
 
 ---
@@ -114,8 +119,8 @@ wsl -u root --exec bash -c "cd /mnt/c/Users/Administrator/Desktop/OMS/om1-diptyc
 # 2. 构建并校验 E14P 刷卡包（加 --check-only 则不写发布目录）
 python a53_diptych/build_e14p_a53.py
 
-# 3. 运行 MN10300 机器码单元测试（17/17）
-wsl -u root --exec node /mnt/c/Users/Administrator/Desktop/OMS/om1-diptych-mod/a53_diptych/test_dp_a53_cpu.mjs
+# 3. 运行 MN10300 机器码单元测试（19/19）
+node a53_diptych/test_dp_a53_cpu.mjs
 ```
 
-`om-emu` 实时验证须带 `--sec-ready`，确认 `GUI_STATE == 0x0108`、`dp_cz1_next == 0x6034cde4`、`dp_cz2_next == 0x6034cdf5`、`0x60c04392` 模式 `8` 与 `4:3` 一致且未新增未门控跨段跳转（基线 6 条）。
+`om-emu` 实时验证须带 `--sec-ready`，确认 `GUI_STATE == 0x0108`、`dp_cz1_next == 0x6034cde4`、`dp_cz2_next == 0x6034cdf5`、`0x60c04392` 模式 `8` 与 `4:3` 一致、OK→SCP 回归（`DP_OV_ON_UC=1`）干净进入 `SS_MENU_LV/ID_ST_MENU_DTL_SCP` 且未新增未门控跨段跳转（基线 6 条）。

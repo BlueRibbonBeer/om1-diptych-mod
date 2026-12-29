@@ -5,7 +5,7 @@
 - **两次普通快门自动合成真全尺寸 `5184×3456` Q94 JPEG**：96 px 纯白边框与中缝、原图完整保留、DCF 2.0 Exif + `160×120` 内嵌缩略图、PlayDB 增量注册直接进相册查看。
 - **双半屏分屏预览 + 高清自动回看**：第 1 张左实时取景 / 右哑光灰面板；拍完第 1 张后左半 `448×600`（TFT 1:1 零缩放，4×4 盒式滤波）定格高清预览 / 右半实时取景；第 2 张合成完直接在 `IMG2` 叠加层显示 `768×512` 自动回看约 2.5 s（屏蔽单张 RecView，按 `▶` 可进相册查看全尺寸原图）。
 - **智能横竖屏自适应**：横握（`ori=1/3`）居中裁切精确 `3:4` 竖条；竖握（`ori=6/8`）满画幅 `4:3` 自动旋转 90° CW/CCW。
-- **速度与交互（`v5.5` 真机已验证）**：进入 `3:4×2` 自动 `--warm` 预热 A53，A53 合成耗时 **`~1.45 秒`**（端到端 **`~1.8 秒`**）；定制 `[ ] [ ]` SCP/顶栏图标与 `3:4×2` 标签；非破坏性 `IMG2` 进度条；**完整触控对焦（Touch-AF）**。
+- **速度与交互（`v5.7` 真机已验证）**：进入 `3:4×2` 自动 `--warm` 预热 A53，A53 合成耗时 **`~1.45 秒`**（端到端 **`~1.8 秒`**）；定制 `[ ] [ ]` SCP/顶栏图标与 `3:4×2` 标签；非破坏性 `IMG2` 进度条；**完整触控对焦（Touch-AF）**；第二张拍完无横条花屏直进回放；`WARM A53` 期间切出画幅右侧 UI 立即消失；OK 进超级菜单稳定。
 
 详细硬件地址、钩子表、排障经验与 `DIPTLOG.TXT` 解码说明见 **[`a53_diptych/README.md`](a53_diptych/README.md)**。
 
@@ -23,11 +23,11 @@
 | `a53_diptych/dp_osd.inc` | 非破坏性 `IMG2` 状态胶囊、进度条、双半屏灰板/定格预览与合成自动回看渲染 |
 | `a53_diptych/dp_e14p.ld` | E14P 链接脚本与已验证固件符号地址 |
 | `a53_diptych/build_e14p_a53.py` | 构建并校验 E14P 刷卡固件（`DCOLYMP/E1439999.BIN` + `DIPTYCH/DIPTA53.DAT`） |
-| `a53_diptych/test_dp_a53_cpu.mjs` | MN10300 机器码单元测试套件（**17/17**） |
+| `a53_diptych/test_dp_a53_cpu.mjs` | MN10300 机器码单元测试套件（**19/19**） |
 | `a53_diptych/README.md` | 完整技术文档、版本演进与排障笔记 |
 | `build_diptych.py` | 共用 OE 容器加解密、行表补丁与 Section 2 菜单/图标注入工具（被 `build_e14p_a53.py` 调用） |
 | `generate_diptych_icons.py` / `diptych_icons.json` | 定制 OSD type-11 双框图标生成器与数据（`0x7fd0..0x7fd2`） |
-| `SESSION_HANDOFF.md` | 当前 `v5.5` 里程碑交接摘要 |
+| `SESSION_HANDOFF.md` | 当前 `v5.7` 里程碑交接摘要 |
 
 ---
 
@@ -43,17 +43,17 @@ wsl -u root --exec bash -c "cd /mnt/c/Users/Administrator/Desktop/OMS/om1-diptyc
 # 2. 构建并校验 E14P 刷卡包（加 --check-only 仅校验不输出发布包）
 python a53_diptych/build_e14p_a53.py
 
-# 3. 运行 MN10300 单元测试（17/17）
-wsl -u root --exec node /mnt/c/Users/Administrator/Desktop/OMS/om1-diptych-mod/a53_diptych/test_dp_a53_cpu.mjs
+# 3. 运行 MN10300 单元测试（19/19）
+node a53_diptych/test_dp_a53_cpu.mjs
 ```
 
 ---
 
-## SD 卡部署（`v5.5`）
+## SD 卡部署（`v5.7`）
 
-将 `out/to-card-a53-v55/` 下两个文件复制至 SD 卡根目录对应路径并校验 SHA-256：
+将 `out/to-card-a53-v57/` 下两个文件复制至 SD 卡根目录对应路径并校验 SHA-256：
 
 | SD 卡路径 | 大小 | SHA-256 |
 | --- | ---: | --- |
-| `DCOLYMP/E1439999.BIN` | 240,517,120 B | `65cb8db5f48a73b4c643a96f4a411796148a3b6726d95db2d06649b9adbbc271` |
+| `DCOLYMP/E1439999.BIN` | 240,517,120 B | `e0bebdd38c80b81a9d12c9116acef2e66dd87b0be2dcd8e5f97c697ef2dc8984` |
 | `DIPTYCH/DIPTA53.DAT` | 44,581 B | `148ce3f2f6ab6184a01ab1442f9bf5b7da0a28fb56a71922790d3829b120e423` |

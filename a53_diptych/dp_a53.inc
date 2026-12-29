@@ -204,7 +204,7 @@ dp_bg_poll:
  mov d0,(DP_SPLIT_ON_UC)
  mov d0,(DP_PREV_READY_UC)
  mov d0,(DP_GRAY_DRAWN_UC)
- call dp_ov_release,[d2,d3,a2,a3],16
+ call dp_ov_release,[d2,d3,a2,a3],24
  mov (DP_PW_STATE_UC),d0
  cmp 1,d0
  bne .Lpoll_ret
@@ -498,7 +498,7 @@ dp_bg_poll:
  mov 6,d0                            /* DONE */
 11:
  mov 100,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  bra .Lpoll_ret
 1:
  mov (DP_HAVE_LEFT_UC),d0
@@ -506,7 +506,7 @@ dp_bg_poll:
  bne 2f
  mov 4,d0                            /* HALF 2/2 ready */
  mov 100,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  bra .Lpoll_ret
 2:
  mov (DP_A53_LOADED_UC),d0
@@ -514,7 +514,7 @@ dp_bg_poll:
  bne 3f
  mov 2,d0                            /* HALF 1/2 ready */
  clr d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  bra .Lpoll_ret
 3:
  mov (DP_PREWARM_FAIL_UC),d0
@@ -522,7 +522,7 @@ dp_bg_poll:
  beq 31f
  mov 2,d0                            /* fallback: show HALF 1/2 even if prewarm failed */
  clr d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  bra .Lpoll_ret
 31:
  mov (DP_PREWARM_CNT_UC),d1
@@ -533,7 +533,7 @@ dp_bg_poll:
  bls 32f
  mov 100,d1
 32:
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
 .Lpoll_ret:
  ret [d2,d3,a2,a3],64
 
@@ -624,13 +624,13 @@ dp_stream_file_to_ddr:
  mov d1,(20,sp)                      /* "rd" short read -> retry once with "r" */
  bra .Lsf_open
 .Lsf_ret:
- ret [d2,d3,a2,a3],40
+ ret [d2,d3,a2,a3],52
 .Lsf_close_err:
  mov a2,a0
  call OS_FCLOSE,[d2,a2,a3],16
 .Lsf_err:
  clr d0
- ret [d2,d3,a2,a3],40
+ ret [d2,d3,a2,a3],52
 
 /* =========================================================================
  * dp_stitch_pair: alloc 48 MiB DDR -> DMA L+R JPEGs -> run A53 -> DCF save
@@ -723,7 +723,7 @@ dp_exec_ctrl_rpc:
  mov dp_dat_path,a0
  mov dp_xfer_buf,a1
  mov DP_DAT_MAX,d0
- call dp_read_exact,[d2,d3,a2,a3],24
+ call dp_read_exact,[d2,d3,a2,a3],32
  cmp 0,d0
  ble .Lrpc_err
  mov d0,(DP_DAT_LEN_UC)
@@ -807,7 +807,7 @@ dp_exec_ctrl_rpc:
  mov d0,d1
  mov (DP_RPC_UI_ST_UC),d0
  mov d2,(36,sp)
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  mov (36,sp),d2
  bra 63f
 62:
@@ -867,7 +867,7 @@ dp_prewarm_a53:
  mov d0,(36,sp)                      /* tick_mod5 */
  mov 1,d0
  mov 10,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
 
  mov dp_cmd_stage,d0
  mov d0,(DP_CMD_BUF_UC)
@@ -876,11 +876,15 @@ dp_prewarm_a53:
  mov dp_dat_path,a0
  mov dp_xfer_buf,a1
  mov DP_DAT_MAX,d0
- call dp_read_exact,[d2,d3,a2,a3],24
+ call dp_read_exact,[d2,d3,a2,a3],32
  cmp 0,d0
  ble .Lpw_fail
  mov d0,(DP_DAT_LEN_UC)
  call FLUSH,[d2,d3],16
+
+ movbu (CR_A1),d0
+ cmp DP_ASPECT_VAL,d0
+ bne .Lpw_abort
 
  movbu (A53_WARM_FLAG),d0
  cmp 0,d0
@@ -898,6 +902,9 @@ dp_prewarm_a53:
  mov 1,d0
  mov d0,(DP_PW_STATE_UC)
 1:
+ movbu (CR_A1),d0
+ cmp DP_ASPECT_VAL,d0
+ bne .Lpw_abort
  mov 1,d0
  mov d0,(DP_C1_WARM_ONLY_UC)
  clr d0
@@ -940,7 +947,7 @@ dp_prewarm_a53:
  mov d0,d1
  mov 1,d0
  mov d2,(40,sp)
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  mov (40,sp),d2
  bra 23f
 22:
@@ -960,7 +967,13 @@ dp_prewarm_a53:
  mov d0,(DP_A53_LOADED_UC)
  mov 2,d0                            /* HALF 1/2 ready */
  clr d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
+ ret [d2,d3,a2,a3],64
+
+.Lpw_abort:
+ clr d0
+ mov d0,(DP_SPLIT_ON_UC)
+ call dp_ov_release,[d2,d3,a2,a3],24
  ret [d2,d3,a2,a3],64
 
 .Lpw_clear_fail:
@@ -981,7 +994,7 @@ dp_predecode_left:
  mov d0,(32,sp)                      /* pre_t0 */
  mov 3,d0                            /* 1/2 DEC 10% */
  mov 10,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  mov dp_diag_uc,a3
  mov 10,d0
  mov d0,(0,a3)                       /* D0 = 10: predec entered */
@@ -995,7 +1008,7 @@ dp_predecode_left:
  mov (DP_POOL_CUR_UC),d0
  add DP_L_OFF,d0
  mov DP_IN_MAX,d1
- call dp_stream_file_to_ddr,[d2,d3,a2,a3],40
+ call dp_stream_file_to_ddr,[d2,d3,a2,a3],52
  mov d0,(24,sp)                      /* left_len */
  mov dp_diag_uc,a3
  mov d0,(8,a3)                       /* D2 = left_len */
@@ -1032,6 +1045,7 @@ dp_predecode_left:
  mov (40,a2),d0
  cmp DP_PREV_BYTES,d0
  bne .Lpd_skip_prev
+ call dp_ov_release,[d2,d3,a2,a3],24
  clr d0
  mov d0,(DP_GRAY_DRAWN_UC)
  add -32,sp
@@ -1048,18 +1062,18 @@ dp_predecode_left:
  exthu d0
  cmp 0,d0
  bne .Lpd_skip_prev
- call dp_split_badge,[d2,d3,a2,a3],24
+ call dp_split_badge,[d2,d3,a2,a3],32
  mov 1,d0
  mov d0,(DP_PREV_READY_UC)
 .Lpd_skip_prev:
+ mov 4,d0                            /* HALF 2/2 (triggers split-screen if prev_ready=1!) */
+ mov 100,d1
+ call dp_ov_sync,[d2,d3,a2,a3],32
  call dp_free_pool,[d2,d3,a2,a3],36
  mov (32,sp),d0
  mov (USCLK),d1
  sub d1,d0
  mov d0,(DP_PROF_UC + 12)            /* PROF[3] = T_PRE_US */
- mov 4,d0                            /* HALF 2/2 (triggers split-screen if prev_ready=1!) */
- mov 100,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
  ret [d2,d3,a2,a3],64
 
 .Lpd_free_fail:
@@ -1074,7 +1088,7 @@ dp_predecode_left:
  call dp_write_log,[d2,d3,a2,a3],48
  mov 4,d0                            /* still allow Shot 2 via DIP1 fallback */
  mov 100,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  ret [d2,d3,a2,a3],64
 
 /* =========================================================================
@@ -1094,7 +1108,7 @@ dp_stitch_pair:
  mov d0,(DP_PROF_UC + 8)             /* T_WR_US */
  mov 5,d0                            /* STITCH 5% */
  mov 5,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  mov dp_diag_uc,a3
  mov 2,d0
  mov d0,(0,a3)                       /* D0 = 2: stitch entered */
@@ -1114,7 +1128,7 @@ dp_stitch_pair:
  mov (DP_POOL_CUR_UC),d0
  add DP_R_OFF,d0
  mov DP_IN_MAX,d1
- call dp_stream_file_to_ddr,[d2,d3,a2,a3],40
+ call dp_stream_file_to_ddr,[d2,d3,a2,a3],52
  mov d0,(28,sp)                      /* right_len */
  mov (32,sp),d1
  mov (USCLK),d2
@@ -1128,7 +1142,7 @@ dp_stitch_pair:
  bcs .Lsp_free_err
  mov 5,d0                            /* STITCH 15% */
  mov 15,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
 
  /* Check if Shot 1 was already pre-decoded for this pair */
  mov (DP_PREDEC_SEQ_UC),d0
@@ -1192,7 +1206,7 @@ dp_stitch_pair:
  mov (DP_POOL_CUR_UC),d0
  add DP_L_OFF,d0
  mov DP_IN_MAX,d1
- call dp_stream_file_to_ddr,[d2,d3,a2,a3],40
+ call dp_stream_file_to_ddr,[d2,d3,a2,a3],52
  mov d0,(24,sp)                      /* left_len */
  mov (32,sp),d1
  mov (USCLK),d2
@@ -1243,7 +1257,7 @@ dp_stitch_pair:
  mov d1,(36,sp)                      /* save jpg_len across dp_ov_sync */
  mov 5,d0                            /* STITCH 92% */
  mov 92,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  mov (USCLK),d0
  mov d0,(32,sp)
  mov (36,sp),d0
@@ -1258,12 +1272,16 @@ dp_stitch_pair:
  bne .Lsp_free_err
  clr d0
  mov d0,(DP_PREDEC_SEQ_UC)
- /* Pull optional 768x512 YUV422 stitched auto-review (ctrl[11] == DP_REV_BYTES) before freeing pool */
+ /* Pull optional 768x512 YUV422 stitched auto-review only when user RecView is ON */
  mov d0,(DP_DONE_PREV_UC)
+ mov (DP_RECVIEW_CFG_UC),d0
+ cmp 0,d0
+ beq .Lsp_skip_rev
  mov dp_ctrl_uc,a2
  mov (44,a2),d0
  cmp DP_REV_BYTES,d0
  bne .Lsp_skip_rev
+ call dp_ov_release,[d2,d3,a2,a3],24
  clr d0
  mov d0,(DP_GRAY_DRAWN_UC)
  add -32,sp
@@ -1283,15 +1301,15 @@ dp_stitch_pair:
  mov 1,d0
  mov d0,(DP_DONE_PREV_UC)
 .Lsp_skip_rev:
- call dp_free_pool,[d2,d3,a2,a3],36
- call dp_write_log,[d2,d3,a2,a3],48
  mov 50,d0                           /* ~2.5s stitched review / DONE hold */
  mov d0,(DP_DONE_TICKS_UC)
  clr d0
  mov d0,(DP_DONE_ERR_UC)
  mov 6,d0
  mov 100,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
+ call dp_free_pool,[d2,d3,a2,a3],36
+ call dp_write_log,[d2,d3,a2,a3],48
  ret [d2,d3,a2,a3],64
 
 .Lsp_free_err:
@@ -1307,7 +1325,7 @@ dp_stitch_pair:
  mov d0,(DP_DONE_ERR_UC)
  mov 7,d0
  mov 100,d1
- call dp_ov_sync,[d2,d3,a2,a3],24
+ call dp_ov_sync,[d2,d3,a2,a3],32
  ret [d2,d3,a2,a3],64
 
 /* =========================================================================
@@ -1496,10 +1514,10 @@ dp_read_exact:
  mov a3,a0
  call OS_FCLOSE,[d2,a2,a3],16
  mov d2,d0
- ret [d2,d3,a2,a3],24
+ ret [d2,d3,a2,a3],32
 8:
  mov -1,d0
- ret [d2,d3,a2,a3],24
+ ret [d2,d3,a2,a3],32
 
 /* =========================================================================
  * CPU 1 RPC Worker: Heartbeat -> upload DIPTA53.DAT -> run /tmp/dp/a53dipt64

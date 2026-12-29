@@ -103,6 +103,9 @@ dp_commit_image:
  mov (CR_M44),d2
  cmp 1,d2                            /* never in Movie mode */
  beq .Lci_skip
+ movbu (CR_A1),d2
+ cmp DP_ASPECT_VAL,d2
+ bne .Lci_skip
  mov (8,sp),d2
  cmp 1,d2
  beq 10f
@@ -305,7 +308,7 @@ dp_ov_restore_locked:
  mov 1,d1
  call ov_hold,[d2,d3],8
 9:
- ret [d2,d3,a2,a3],16
+ ret [d2,d3,a2,a3],24
 
 /* =========================================================================
  * dp_ov_release: safely release our IMG2 overlay and restore stock regs.
@@ -320,7 +323,7 @@ dp_ov_release:
  cmp 0,d0
  beq 1f
  mov (DP_OV_CH_UC),d0
- call dp_ov_restore_locked,[d2,d3,a2,a3],16
+ call dp_ov_restore_locked,[d2,d3,a2,a3],24
  clr d0
  mov d0,(DP_OV_ON_UC)
  mov d0,(DP_OV_CH_UC)
@@ -331,7 +334,7 @@ dp_ov_release:
 1:
  mov (4,sp),d0
  call UNLOCK,[d2],8
- ret [d2,d3,a2,a3],16
+ ret [d2,d3,a2,a3],24
 
 /* =========================================================================
  * dp_ov_publish(d0 = ch, a0 = buf_uc): program IMG2 on active channel.
@@ -391,7 +394,7 @@ dp_ov_publish:
  mov (4,sp),d1
  cmp d1,d0
  beq 4f
- call dp_ov_restore_locked,[d2,d3,a2,a3],16
+ call dp_ov_restore_locked,[d2,d3,a2,a3],24
  /* Reload a3 after restore */
  mov (4,sp),d0
  asl 15,d0
@@ -520,13 +523,13 @@ dp_ov_publish:
  mov (12,sp),d0
  call UNLOCK,[d2],8
  mov 1,d0
- ret [d2,d3,a2,a3],32
+ ret [d2,d3,a2,a3],48
 
 .Lop_fail:
  mov (12,sp),d0
  call UNLOCK,[d2],8
  clr d0
- ret [d2,d3,a2,a3],32
+ ret [d2,d3,a2,a3],48
 
 /* =========================================================================
  * Helper: fill rect in 256x36 YUV422 macropixel buffer
@@ -629,7 +632,7 @@ dp_ov_text:
  mov d0,(8,sp)
  bra .Lot_loop
 .Lot_done:
- ret [d2,d3,a2,a3],24
+ ret [d2,d3,a2,a3],40
 
 /* Map ASCII byte in d0 -> font index 0..40 (0=space) */
 dp_char_to_idx:
@@ -727,14 +730,14 @@ dp_ov_render:
  bra .Lor_ret
 
 .Lor_warm:
- mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_warm,a1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_warm,a1; call dp_ov_text,[d2,d3,a2,a3],40
  mov (12,sp),d0; call dp_fmt_pct,[],0
- mov (4,sp),a0; mov 134,d0; mov 5,d1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 134,d0; mov 5,d1; call dp_ov_text,[d2,d3,a2,a3],40
  mov YUV_AMBER,a1
  bra .Lor_bar
 
 .Lor_rdy1:
- mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_h1,a1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_h1,a1; call dp_ov_text,[d2,d3,a2,a3],40
  /* Mini frame icons: [ ] [ ] at x=196..214 and x=222..240, y=5..18 */
  mov (4,sp),a0; mov 0x000500c4,d0; mov 0x000e0012,d1; mov YUV_BORDER,a1; call dp_ov_fill,[d2,d3,a2,a3],16
  mov (4,sp),a0; mov 0x000700c6,d0; mov 0x000a000e,d1; mov YUV_BG,a1;     call dp_ov_fill,[d2,d3,a2,a3],16
@@ -745,14 +748,14 @@ dp_ov_render:
  bra .Lor_ret
 
 .Lor_dec1:
- mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_dec1,a1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_dec1,a1; call dp_ov_text,[d2,d3,a2,a3],40
  mov (12,sp),d0; call dp_fmt_pct,[],0
- mov (4,sp),a0; mov 134,d0; mov 5,d1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 134,d0; mov 5,d1; call dp_ov_text,[d2,d3,a2,a3],40
  mov YUV_CYAN,a1
  bra .Lor_bar
 
 .Lor_rdy2:
- mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_h2,a1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_h2,a1; call dp_ov_text,[d2,d3,a2,a3],40
  /* Mini frame icons: [#] (filled emerald) [ ] (bright outline) */
  mov (4,sp),a0; mov 0x000500c4,d0; mov 0x000e0012,d1; mov YUV_EMERALD,a1; call dp_ov_fill,[d2,d3,a2,a3],16
  mov (4,sp),a0; mov 0x000500de,d0; mov 0x000e0012,d1; mov YUV_WHITE,a1;   call dp_ov_fill,[d2,d3,a2,a3],16
@@ -762,20 +765,20 @@ dp_ov_render:
  bra .Lor_ret
 
 .Lor_stitch:
- mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_st,a1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_st,a1; call dp_ov_text,[d2,d3,a2,a3],40
  mov (12,sp),d0; call dp_fmt_pct,[],0
- mov (4,sp),a0; mov 134,d0; mov 5,d1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 134,d0; mov 5,d1; call dp_ov_text,[d2,d3,a2,a3],40
  mov YUV_LIME,a1
  bra .Lor_bar
 
 .Lor_done:
- mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_done,a1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_done,a1; call dp_ov_text,[d2,d3,a2,a3],40
  mov 100,d0; mov d0,(12,sp)
  mov YUV_EMERALD,a1
  bra .Lor_bar
 
 .Lor_err:
- mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_err,a1; call dp_ov_text,[d2,d3,a2,a3],24
+ mov (4,sp),a0; mov 14,d0; mov 5,d1; mov dp_str_err,a1; call dp_ov_text,[d2,d3,a2,a3],40
  mov 100,d0; mov d0,(12,sp)
  mov YUV_RED,a1
 
@@ -798,7 +801,7 @@ dp_ov_render:
  call dp_ov_fill,[d2,d3,a2,a3],16
 
 .Lor_ret:
- ret [d2,d3,a2,a3],24
+ ret [d2,d3,a2,a3],32
 
 /* =========================================================================
  * dp_gray_render(d0 = state, d1 = pct): render matte-gray right-half panel
@@ -849,7 +852,7 @@ dp_gray_render:
  mov a0,(12,sp)                      /* pill_buf_uc */
  mov (4,sp),d0
  mov (8,sp),d1
- call dp_ov_render,[d2,d3,a2,a3],24
+ call dp_ov_render,[d2,d3,a2,a3],32
 
  /* Blit 36 rows x 128 u32 words (512 B/row) centered at x=96, y=282 inside 448x600 */
  mov (12,sp),a1                      /* src */
@@ -885,6 +888,9 @@ dp_ov_sync:
  mov d1,(8,sp)                       /* pct */
  cmp 0,d0
  beq .Los_rel
+ movbu (CR_A1),d0
+ cmp DP_ASPECT_VAL,d0
+ bne .Los_rel
  mov (GUI_STATE),d0
  cmp 0x0108,d0
  bne .Los_rel
@@ -1034,6 +1040,14 @@ dp_ov_sync:
  beq .Los_ret
 
 .Los_draw_gray:
+ mov (DP_OV_LAST_PCT_UC),d0
+ cmp 200,d0
+ beq .Ldg_rel
+ cmp 201,d0
+ bne .Ldg_render
+.Ldg_rel:
+ call dp_ov_release,[d2,d3,a2,a3],24
+.Ldg_render:
  mov (4,sp),d0
  mov (8,sp),d1
  call dp_gray_render,[d2,d3,a2,a3],32
@@ -1059,9 +1073,9 @@ dp_ov_sync:
 1:
  clr d0
  mov d0,(DP_SPLIT_ON_UC)
- call dp_ov_release,[d2,d3,a2,a3],16
+ call dp_ov_release,[d2,d3,a2,a3],24
 .Los_ret:
- ret [d2,d3,a2,a3],24
+ ret [d2,d3,a2,a3],32
 
 /* =========================================================================
  * dp_split_badge: stamp compact "2/2" dark badge at bottom-left of 448x600
@@ -1152,7 +1166,7 @@ dp_split_badge:
  inc d3
  cmp 3,d3
  bcs 5b
- ret [d2,d3,a2,a3],24
+ ret [d2,d3,a2,a3],32
 
 dp_badge_chars: .byte 29, 37, 29
  .balign 4
@@ -1215,7 +1229,7 @@ dp_split_publish:
  mov (4,sp),d1
  cmp d1,d0
  beq 4f
- call dp_ov_restore_locked,[d2,d3,a2,a3],16
+ call dp_ov_restore_locked,[d2,d3,a2,a3],24
  mov (4,sp),d0
  asl 15,d0
  add 0x9bb80000,d0
@@ -1455,7 +1469,7 @@ dp_review_publish:
  mov (4,sp),d1
  cmp d1,d0
  beq 4f
- call dp_ov_restore_locked,[d2,d3,a2,a3],16
+ call dp_ov_restore_locked,[d2,d3,a2,a3],24
  mov (4,sp),d0
  asl 15,d0
  add 0x9bb80000,d0

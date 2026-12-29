@@ -1,26 +1,28 @@
-# OM-1 Mark II (E14P) 双联画交接｜2026-12-28｜`a53_diptych` v5.5 真机全通
+# OM-1 Mark II (E14P) 双联画交接｜2026-12-29｜`a53_diptych` v5.7 真机全通
 
-**当前最新真机已验证版本为 `v5.5`，详细地址表、排障笔记与日志解码见 [`a53_diptych/README.md`](a53_diptych/README.md)。**
+**当前最新真机已验证版本为 `v5.7`（版本头 `0x0067000d`），详细地址表、排障笔记与日志解码见 [`a53_diptych/README.md`](a53_diptych/README.md)。**
 
-## v5.5 真机已验证功能
+## v5.7 真机已验证功能
 
 - **自动合成**：两次普通快门自动合成全尺寸 `5184×3456` Q94 双联画（96 px 纯白边框与中缝、原图保留、PlayDB 增量注册直接进相册查看），A53 合成耗时 **`1,453.3 ms`**（`LOAD_L=28.5 ms`, `DEC_R=973.0 ms`, `ENC_Q94=451.4 ms`）。
 - **Tier-2 双半屏分屏预览**：第 1 张左实时 / 右哑光灰面板；第 2 张左 `448×600`（TFT 1:1 零缩放，4×4 盒式滤波）高清定格预览 / 右实时取景。
-- **合成完取景层高清自动回看**：屏蔽单张 RecView（`dp_recview_hook @ 0x60c0b624`），合成完在 `IMG2` 叠加层显示 `768×512` 4×4 抗锯齿预览约 2.5 s（按 `▶` 可进相册查看全尺寸原图）。
-- **UI 与图标**：菜单背景透视已修复，画幅名精简为 `3:4×2`（`0x7f80`），SCP 与顶栏使用定制 `[ ] [ ]` 双框图标（`0x7fd0..0x7fd2`）。
+- **合成完取景层高清自动回看（无横条花屏）**：屏蔽单张 RecView（`dp_recview_hook @ 0x60c0b624`）；`v5.6` 起在 `REV`/预览 DMA 前先 `dp_ov_release` 消隐 `IMG2` 并在 `dp_free_pool`/`dp_write_log` 前先发布全屏回放（RecView OFF 跳过 `REV` DMA，`.Los_draw_gray` 切回灰底前消隐），约 2.5 s 后回到下一组取景（按 `▶` 可进相册查看全尺寸原图）。
+- **`WARM A53` 即时切出**：`dp_th_tramp`、`dp_commit_image`、`dp_ov_sync`、`dp_clock_hook` 四层门控 `CR_A1 == 8`，且 `dp_prewarm_a53` 在 `a53_pwr_sync` 前后检查并干净退出，切出画幅后右侧拼图 UI 立即消失。
+- **UI、图标与稳定 OK→SCP**：菜单背景透视已修复，画幅名精简为 `3:4×2`（`0x7f80`），SCP 与顶栏使用定制 `[ ] [ ]` 双框图标（`0x7fd0..0x7fd2`）；`v5.7` 全量修复 9 个函数 MN10300 栈帧重叠（`dp_ov_release` 等），彻底解决按 OK 进超级菜单卡死重启。
 - **触控对焦（Touch-AF）**：链式新增 `hook_cz1`（`0x60c0439e` → `dp_za1` → `0x6034cde4`）与 `hook_cz2`（`0x60c02eac` → `dp_za2` → `0x6034cdf5`），为 `CapThr_ThroughImage`（`0x60c04392` / `getMovableArea` / `startTouchAF` / LV Zoom）补上 `8 → 1` 映射，已上机验证正常。
 
 ## 内存布局与验证状态
 
-- `.dp_boot`：`0x60310b40..0x60311074`（`1,332 B / 2,640 B`，Section 1，`END1` 不变）
+- `.dp_boot`：`0x60310b40..0x603110cc`（`1,420 B / 2,640 B`，Section 1，`END1` 不变）
 - Section 2 菜单表与图标：`0x6070b400..0x6070c5f0`（`4,588 B`，`END2` 推进）
-- `.dp_ext`：`0x60f42000..0x6102f800`（`972,800 B / 995,328 B`，Section 6，`END6` 推进）
-- MN10300 单元测试：**17/17 通过**（含 Test 11 `dp_za1`/`dp_za2`）。
-- `om-emu --sec-ready`：模式 `8` 下 `0x60c04392` 返回 `0xa3701254`（与 `4:3` 一致），`XPan` 返回 `0xa37012f4`（链式调用正常），审计仍为基线 6 条未门控跨段跳转。
+- `.dp_ext`：`0x60f42000..0x6102fa00`（`973,312 B / 995,328 B`，Section 6，`END6` 推进）
+- 静态栈帧审计：`overlaps=0 mismatches=0 funcs=181 calls=235`。
+- MN10300 单元测试：**19/19 通过**（含 Test 11 `dp_za1`/`dp_za2` 与 Test 12a/12b `v5.6/v5.7` 回归及 `dp_clock_hook` 全寄存器校验）。
+- `om-emu --sec-ready`：冷启动正常（`errors: []`，审计仍为基线 6 条未门控跨段跳转）；两组 OK→SCP 回归（`DP_OV_ON=1` 与 `CR_A1=8 + DP_OV_ON=1`）均干净进入 `SS_MENU_LV/ID_ST_MENU_DTL_SCP` 且 `DP_OV_ON` 自动清零。
 
-## 产物 SHA-256（`out/to-card-a53-v55/`，已部署 `E:\` 并回读校验一致）
+## 产物 SHA-256（`out/to-card-a53-v57/`，已部署 `E:\` 并回读校验一致）
 
-- `DCOLYMP/E1439999.BIN` (`240,517,120 B`): `65cb8db5f48a73b4c643a96f4a411796148a3b6726d95db2d06649b9adbbc271`
+- `DCOLYMP/E1439999.BIN` (`240,517,120 B`): `e0bebdd38c80b81a9d12c9116acef2e66dd87b0be2dcd8e5f97c697ef2dc8984`
 - `DIPTYCH/DIPTA53.DAT` (`44,581 B`): `148ce3f2f6ab6184a01ab1442f9bf5b7da0a28fb56a71922790d3829b120e423`
 
 ## 后续可选增强

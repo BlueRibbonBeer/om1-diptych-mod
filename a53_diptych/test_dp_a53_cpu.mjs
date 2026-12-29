@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { R, SP, PC, resetCpu, step } from '../../om-emu/emu/src/core/cpu.mjs';
 import * as m from '../../om-emu/emu/src/core/mem.mjs';
 
-const BUILD = new URL('../build/a53-v55/', import.meta.url);
+const BUILD = new URL('../build/a53-v57/', import.meta.url);
 const readB = n => readFileSync(new URL(n, BUILD));
 const syms = Object.fromEntries(
   readB('symbols.txt').toString().trim().split(/\r?\n/).map(line => {
@@ -22,6 +22,7 @@ for (const k of [
   'dp_ov_sadr2', 'dp_ov_buf0', 'dp_ov_buf1', 'dp_prev_buf', 'dp_prev_ready', 'dp_split_on',
   'dp_ov_sync', 'dp_ov_release', 'dp_ov_render', 'dp_active_ch', 'dp_th_tramp', 'dp_split_publish',
   'dp_gray_render', 'dp_gray_drawn', 'dp_yield_img2', 'dp_ic_hook', 'dp_ic_ent', 'dp_ic_next',
+  'dp_clock_hook', 'dp_commit_image',
 ]) {
   assert(syms[k], `Missing symbol ${k}`);
 }
@@ -185,6 +186,8 @@ function createEnv() {
   let hbCount = 0;
   const fileReads = [];
   const fileOpenModes = [];
+  const events = [];
+  let onPwrSync = null;
   let simUsclk = 0x10000000;
 
   const execSub = (entry, regs = {}, maxSteps = 5_000_000, kind = 'call64') => {
@@ -194,8 +197,8 @@ function createEnv() {
     const spStart = kind === 'nested' ? savedSp - 256 : STACK_TOP - 64;
     R[SP] = spStart;
     const tramp = kind === 'nested' ? 0x60000040 : 0x60000020;
-    if (kind === 'call64' || kind === 'call48' || kind === 'call24' || kind === 'call16') {
-      const fsz = kind === 'call64' ? 64 : (kind === 'call48' ? 48 : (kind === 'call24' ? 24 : 16));
+    if (kind === 'call64' || kind === 'call48' || kind === 'call32' || kind === 'call24' || kind === 'call16') {
+      const fsz = kind === 'call64' ? 64 : (kind === 'call48' ? 48 : (kind === 'call32' ? 32 : (kind === 'call24' ? 24 : 16)));
       // dd rel32 (call entry,[d2,d3,a2,a3],fsz)
       const rel = (entry - tramp) | 0;
       const b = Buffer.alloc(7);
@@ -215,7 +218,7 @@ function createEnv() {
     } else {
       R[PC] = entry;
     }
-    const donePc = (kind === 'call64' || kind === 'call48' || kind === 'call24' || kind === 'call16') ? tramp + 7 : (kind === 'nested' ? tramp + 2 : RET_SENTINEL);
+    const donePc = (kind === 'call64' || kind === 'call48' || kind === 'call32' || kind === 'call24' || kind === 'call16') ? tramp + 7 : (kind === 'nested' ? tramp + 2 : RET_SENTINEL);
     let steps = 0;
     while (steps < maxSteps) {
       const pc = R[PC];
@@ -239,7 +242,11 @@ function createEnv() {
         else if (name === 'sdl_dly_tsk') { /* no-op */ }
         else if (name === 'LOCK') { lockDepth++; R[0] = 0x55aa; }
         else if (name === 'UNLOCK') { assert.equal(R[0], 0x55aa); lockDepth--; }
-        else if (name === 'ov_hold') { holdLog.push({ ch: R[0], v: R[1] }); }
+        else if (name === 'ov_hold') {
+          holdLog.push({ ch: R[0], v: R[1] });
+          if (R[1] === 1 && m.ld32(0x9bb903ac) === 96) events.push({ ev: 'ov_hold_rev', ch: R[0] });
+          if (R[1] === 0 && (m.ld32(0x9bb90060) & 0x10) !== 0) events.push({ ev: 'ov_hold_off', ch: R[0] });
+        }
         else if (name === 'dp_th_dump') {
           thCaptured.push({
             dev: m.ld32(R[4] + 0),
@@ -265,6 +272,7 @@ function createEnv() {
             if (!data) { R[4] = 0; }
             else { const fd = nextFd++; openFds.set(fd, { path, mode, data, pos: 0 }); R[4] = fd; }
           } else {
+            if (path === 'C:\\DIPTYCH\\DIPTLOG.TXT') events.push({ ev: 'log_write' });
             const fd = nextFd++; openFds.set(fd, { path, mode, chunks: [] }); R[4] = fd;
           }
         } else if (name === 'OS_FREAD') {
@@ -334,13 +342,18 @@ function createEnv() {
           assert.equal(srcHi, 0, 'srcHi must be 0');
           assert.equal(dstHi, 0, 'dstHi must be 0');
           assert(len > 0 && (len & 63) === 0, `DMA len ${len} must be 64-byte aligned`);
-          dmaOps.push({ src: srcLo, dst: dstLo, len });
+          const img2Bit4 = (m.ld32(0x9bb90060) & 0x10) !== 0;
+          const ovOn = m.ld32(syms.dp_ov_on);
+          dmaOps.push({ src: srcLo, dst: dstLo, len, img2Bit4, ovOn });
+          if (len === 537600) events.push({ ev: 'dma_prev', img2Bit4, ovOn });
+          if (len === 786432) events.push({ ev: 'dma_rev', img2Bit4, ovOn });
           const tmp = Buffer.from(readBytes(srcLo, len));
           writeBytes(dstLo, tmp);
           R[0] = 0;
         } else if (name === 'a53_pwr_sync') {
           pwrCalls.push({ qid: R[0], on: R[1] });
           m.st8(0xa32a8749, R[1] ? 1 : 0);
+          if (onPwrSync) onPwrSync({ qid: R[0], on: R[1] });
           R[0] = 0;
         } else if (name === 'a53_cpu_rpc') {
           assert.equal(R[0], 1, 'RPC target must be CPU 1');
@@ -451,7 +464,7 @@ function createEnv() {
 
   return {
     execSub, addFnode, files, fakeJpg, fnodes, logs, pwrCalls, rpcCmds, dmaOps, poolOps, dcfRegistered,
-    setAspect: v => { curAspect = v; m.st8(CR_BUF + 0x286, v); },
+    setAspect: v => { curAspect = v; m.st8(CR_BUF + 0x286, v); m.st8(0x62920986, v); },
     readBytes,
     a53JpgOut,
     setFailPid10: v => { failPid10 = v; },
@@ -460,6 +473,8 @@ function createEnv() {
     setForceDip2Err: v => { forceDip2Err = v; },
     setForceDippErr: v => { forceDippErr = v; },
     setPendingReport: v => { pendingReport = v; },
+    setOnPwrSync: fn => { onPwrSync = fn; },
+    events,
     ctrlMagics,
     fileReads,
     fileOpenModes,
@@ -471,7 +486,7 @@ function createEnv() {
     resetTrace: () => {
       pwrCalls.length = 0; rpcCmds.length = 0; dmaOps.length = 0; poolOps.length = 0;
       logs.length = 0; ctrlMagics.length = 0; fileReads.length = 0; fileOpenModes.length = 0;
-      holdLog.length = 0; thCaptured.length = 0; hbCount = 0;
+      holdLog.length = 0; thCaptured.length = 0; hbCount = 0; events.length = 0;
     },
     openFds,
   };
@@ -732,6 +747,7 @@ function createEnv() {
 // --- Test 6: IMG2 OSD lifecycle (TFT, EVF progressive & field-mode, trampolines, restore) ---
 {
   const e = createEnv();
+  e.setAspect(8);
   // Seed recognizable stock IMG2 register values on TFT
   const stockRegs = [
     [0x394, 0x111111], [0x3ac, 0x22], [0x3c4, 0x33], [0x404, 7],
@@ -743,7 +759,7 @@ function createEnv() {
   m.st32(0x9bb90440, 0x00000123); // AREA3
 
   // Publish STITCH 60% on TFT (ch=2) -> v5.1 renders right-half matte gray panel with centered card
-  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call32');
   assert.equal(m.ld32(syms.dp_ov_on), 1);
   assert.equal(m.ld32(syms.dp_ov_ch), 2);
   assert.equal(m.ld32(syms.dp_split_on), 1, 'STITCH must keep left-live/right-gray (split=1)');
@@ -810,7 +826,7 @@ function createEnv() {
   m.st32(0x9bb90394, 0x111111);
   m.st32(0x9bb90060, 0x20);
   m.st32(0xa32db38c, 3);
-  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call32');
   assert.equal(m.ld32(syms.dp_ov_on), 1);
 
   // Verify dp_lvl_tramp sets a0=128 iff our IMG2 is active & stock empty, preserves d0,d1,d2,a1,a2,a3
@@ -839,7 +855,7 @@ function createEnv() {
   m.st32(0x9bb88060, 0x20); // EVF IMG1 enabled
   m.st32(0x9bb88720, 0x00000000); // two-field EVF
   m.st8(0xa32c1f44, 2); // EYE_WORD = EVF
-  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 65 }, 2_000_000, 'call24');
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 65 }, 2_000_000, 'call32');
   assert.equal(m.ld32(syms.dp_ov_ch), 1);
   assert.equal((m.ld32(0x9bb90060) & 0x10), 0, 'old TFT IMG2 must be disabled');
   for (const [off, val] of stockRegs) assert.equal(m.ld32(0x9bb90000 + off) >>> 0, val, `TFT reg ${off.toString(16)} not restored`);
@@ -851,17 +867,17 @@ function createEnv() {
 
   // Release on leaving mode 8 (even with DMAEN bit 4 already cleared — tests Bug #1/#2 fix!)
   m.st32(0x9bb88060, 0x20); // bit 4 cleared before release
-  e.execSub(syms.dp_ov_release, {}, 1_000_000, 'call16');
+  e.execSub(syms.dp_ov_release, {}, 1_000_000, 'call24');
   assert.equal(m.ld32(syms.dp_ov_on), 0);
   assert.equal(m.ld32(syms.dp_gray_drawn), 0);
   assert.equal((m.ld32(0x9bb88060) & 0x10), 0);
   assert.equal(m.ld32(0x9bb883ac), 0, 'EVF DMALD must be restored even when bit 4 was cleared');
   assert.equal(e.getLockDepth(), 0);
   // Test 6c: TH_PERMIT == 0 releases overlay in dp_ov_sync
-  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call32');
   assert.equal(m.ld32(syms.dp_ov_on), 1);
   m.st32(0xa32db38c, 0);
-  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call24');
+  e.execSub(syms.dp_ov_sync, { d0: 5, d1: 60 }, 2_000_000, 'call32');
   assert.equal(m.ld32(syms.dp_ov_on), 0, 'dp_ov_sync must release when TH_PERMIT=0');
   m.st32(0xa32db38c, 3);
   console.log('[pass] Test 6: IMG2 gray panel lifecycle (TFT, EVF, dp_yield_img2, TH_PERMIT, 13-reg restore)');
@@ -1024,7 +1040,7 @@ function createEnv() {
   m.st32(0x9bb88060, 0x20);
   m.st32(0x9bb88720, 0x00000000);
   m.st8(0xa32c1f44, 2);
-  e.execSub(syms.dp_ov_sync, { d0: 4, d1: 100 }, 2_000_000, 'call24');
+  e.execSub(syms.dp_ov_sync, { d0: 4, d1: 100 }, 2_000_000, 'call32');
   assert.equal(m.ld32(0x9bb88438) >>> 0, (48 << 16) | 798, 'two-field EVF Shot 2 left-half AREA1');
   assert.equal(m.ld32(0x9bb8843c) >>> 0, ((33 + 41) << 16) | 533, 'two-field EVF split AREA2');
   assert.equal(m.ld32(0x9bb88440) >>> 0, 74, 'two-field EVF split AREA3');
@@ -1184,7 +1200,7 @@ function createEnv() {
   m.st32(0x9bb88060, 0x20);
   m.st32(0x9bb88720, 0x01000000);
   m.st8(0xa32c1f44, 2);
-  e.execSub(syms.dp_ov_sync, { d0: 6, d1: 100 }, 2_000_000, 'call24');
+  e.execSub(syms.dp_ov_sync, { d0: 6, d1: 100 }, 2_000_000, 'call32');
   assert.equal(m.ld32(0x9bb88438) >>> 0, (48 << 16) | 1600, 'EVF review AREA1');
   assert.equal(m.ld32(0x9bb8843c) >>> 0, ((41 + 66) << 16) | 1066, 'EVF progressive review AREA2');
   assert.equal(m.ld32(0x9bb88508), 1964, 'EVF review RSZ2');
@@ -1340,6 +1356,177 @@ function createEnv() {
     assert.equal(R[SP], spIn, `${name} Case C must preserve SP`);
   }
   console.log('[pass] Test 11: v5.5 dp_za1/dp_za2 CapThr aspect hooks (8->1, Movie 10, XPan tail-jump)');
+}
+
+// --- Test 12: v5.6 Bug 1 (DMA blanking + review-before-log + RecView-OFF skip) & Bug 2 (instant WARM A53 abort/release) ---
+{
+  // 12a. Bug 1: Shot 1 preview DMA & Shot 2 review DMA must run with IMG2 bit 4 OFF (ov_on==0);
+  //      full-screen review (DMALD=96) must publish BEFORE dp_write_log;
+  //      RecView OFF must skip 786,432 B DMA; review expiry must blank IMG2 before repainting gray.
+  const e = createEnv();
+  m.st32(0xa32df2cc, 32); // SEC_READY bit 5
+  m.st32(syms.dp_dat_checked, 1);
+  m.st32(syms.dp_dat_ok, 1);
+  m.st32(syms.dp_a53_loaded, 1);
+  m.st8(0xa32a8749, 1);
+  m.st32(syms.dp_recview_cfg, 4); // RecView ON
+  e.setAspect(8);
+  e.addFnode(100); e.files.set('C:\\DCIM\\100OMSYS\\P2040100.JPG', e.fakeJpg('OLD'));
+  e.execSub(syms.dp_bg_poll);
+
+  // Shot 1 pre-decode -> dma_prev must happen while IMG2 bit 4 == 0 and dp_ov_on == 0
+  e.resetTrace();
+  e.addFnode(101); e.files.set('C:\\DCIM\\100OMSYS\\P2040101.JPG', e.fakeJpg('V56_L'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  const prevDma = e.events.find(x => x.ev === 'dma_prev');
+  assert(prevDma, 'Shot 1 must perform 537,600 B preview DMA');
+  assert.equal(prevDma.img2Bit4, false, 'IMG2 bit 4 must be OFF during Shot 1 preview DMA');
+  assert.equal(prevDma.ovOn, 0, 'dp_ov_on must be 0 during Shot 1 preview DMA');
+
+  // Shot 2 stitch -> dma_rev must happen while IMG2 bit 4 == 0 and dp_ov_on == 0;
+  // ov_hold_rev (DMALD=96) must occur BEFORE log_write!
+  e.resetTrace();
+  e.addFnode(102); e.files.set('C:\\DCIM\\100OMSYS\\P2040102.JPG', e.fakeJpg('V56_R'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  const revIdx = e.events.findIndex(x => x.ev === 'dma_rev');
+  const pubIdx = e.events.findIndex(x => x.ev === 'ov_hold_rev');
+  const logIdx = e.events.findIndex(x => x.ev === 'log_write');
+  assert(revIdx >= 0, 'Shot 2 with RecView ON must perform 786,432 B review DMA');
+  assert.equal(e.events[revIdx].img2Bit4, false, 'IMG2 bit 4 must be OFF during Shot 2 review DMA');
+  assert.equal(e.events[revIdx].ovOn, 0, 'dp_ov_on must be 0 during Shot 2 review DMA');
+  assert(pubIdx > revIdx, 'review publish (DMALD=96) must happen after review DMA');
+  assert(logIdx > pubIdx, 'review publish (DMALD=96) must happen BEFORE dp_write_log SD I/O');
+
+  // Review expiry -> must release IMG2 (ov_hold_off) before returning to DMALD=56 gray panel
+  e.resetTrace();
+  for (let i = 0; i < 51; i++) e.execSub(syms.dp_bg_poll);
+  assert(e.events.some(x => x.ev === 'ov_hold_off'), 'review expiry must release IMG2 before gray render');
+  assert.equal(m.ld32(0x9bb903ac), 56, 'must return to gray DMALD=56');
+
+  // RecView OFF -> must NOT DMA 786,432 B review at all
+  m.st32(syms.dp_recview_cfg, 0);
+  e.resetTrace();
+  e.addFnode(103); e.files.set('C:\\DCIM\\100OMSYS\\P2040103.JPG', e.fakeJpg('OFF56_L'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  e.addFnode(104); e.files.set('C:\\DCIM\\100OMSYS\\P2040104.JPG', e.fakeJpg('OFF56_R'));
+  e.setPendingReport(true);
+  e.execSub(syms.dp_bg_poll);
+  assert(!e.dmaOps.some(d => d.len === 786432), 'RecView OFF must skip 786,432 B review DMA');
+  assert.equal(m.ld32(syms.dp_done_prev), 0);
+  assert.equal(e.getLockDepth(), 0);
+  console.log('[pass] Test 12a: v5.6 Bug 1 (DMA blanking, review-before-log, expiry release, RecView-OFF skip)');
+
+  // 12b. Bug 2: switching CR_A1 from 8 -> 1 during WARM A53
+  const e2 = createEnv();
+  m.st32(0xa32df2cc, 32); // SEC_READY bit 5
+  m.st32(syms.dp_tid, 1);  // worker already spawned so dp_clock_hook skips dp_mkw
+  e2.setAspect(8);
+  const stockRegs = [
+    [0x394, 0x111111], [0x3ac, 0x22], [0x3c4, 0x33], [0x404, 7],
+    [0x438, 0x4444], [0x43c, 0x5555], [0x504, 1], [0x508, 2],
+    [0x50c, 3], [0x510, 4], [0x514, 5], [0x518, 6], [0x624, 0x80],
+  ];
+  for (const [off, val] of stockRegs) m.st32(0x9bb90000 + off, val);
+  e2.execSub(syms.dp_ov_sync, { d0: 1, d1: 35 }, 2_000_000, 'call32');
+  assert.equal(m.ld32(syms.dp_ov_on), 1);
+  assert.equal(m.ld32(syms.dp_split_on), 1);
+  assert.equal((m.ld32(0x9bb90060) & 0x10), 0x10);
+
+  // Switch CR_A1 to 1 (4:3) while dp_ov_on=1 & dp_split_on=1
+  e2.setAspect(1);
+
+  // Layer 1: dp_commit_image must NOT keep IMG2 bit 4 asserted when CR_A1 != 8
+  const stateVa = 0x62005000;
+  m.st32(stateVa + 16, 0);
+  R[SP] = STACK_TOP - 64;
+  m.st32(R[SP] + 4, stateVa);
+  m.st32(R[SP] + 8, 2);
+  R[1] = 0x20;
+  R[PC] = syms.dp_commit_image;
+  for (let i = 0; i < 80 && R[PC] !== 0x60209482; i++) step();
+  assert.equal(R[PC], 0x60209482);
+  assert.equal(R[1], 0x20, 'dp_commit_image must clear IMG2 bit 4 when CR_A1 != 8');
+
+  // Layer 2: dp_th_tramp must pass through full-width (dw=900) even when dp_split_on==1
+  const reqVa = 0x62006000;
+  const thBuf = Buffer.alloc(224, 0);
+  thBuf.writeUInt32LE(1, 0); thBuf.writeUInt32LE(1, 12);
+  thBuf.writeUInt16LE(1440, 48); thBuf.writeUInt16LE(1080, 50);
+  thBuf.writeUInt16LE(900, 52); thBuf.writeUInt16LE(600, 54);
+  e2.writeBytes(reqVa, thBuf);
+  e2.writeBytes(0x601e9d90, Buffer.from([0xdf, 0xf0, 76]));
+  const thTramp = 0x60000080;
+  const tb = Buffer.alloc(7);
+  tb[0] = 0xdd; tb.writeInt32LE((syms.dp_th_tramp - thTramp) | 0, 1); tb[5] = 0xf0; tb[6] = 76;
+  e2.writeBytes(thTramp, tb);
+  e2.thCaptured.length = 0;
+  R[4] = reqVa; R[SP] = STACK_TOP - 64; R[PC] = thTramp;
+  for (let i = 0; i < 200 && R[PC] !== thTramp + 7; i++) {
+    if (R[PC] === 0x601ee02f) {
+      e2.thCaptured.push({
+        dw: m.ld16(R[4] + 52), dh: m.ld16(R[4] + 54),
+        tx: m.ld16(R[4] + 56), ty: m.ld16(R[4] + 58),
+      });
+    }
+    step();
+  }
+  assert.equal(R[PC], thTramp + 7);
+  assert.equal(e2.thCaptured.length, 1);
+  assert.equal(e2.thCaptured[0].dw, 900, 'dp_th_tramp must pass through when CR_A1 != 8 even if dp_split_on=1');
+
+  // Layer 3: dp_clock_hook must immediately release IMG2 & clear dp_split_on while preserving d1,d2,d3,a0,a1,a2,a3,sp
+  const spIn = STACK_TOP - 512;
+  m.st32(spIn + 396, 0x12345678);
+  R[0] = 0; R[1] = 0x11112222; R[2] = 0x22223333; R[3] = 0x33334444;
+  R[4] = 0x55556666; R[5] = 0x77778888; R[6] = 0x9999aaaa; R[7] = 0xbbbbcccc;
+  R[SP] = spIn; R[PC] = syms.dp_clock_hook;
+  for (let i = 0; i < 500 && R[PC] !== 0x610f0abd; i++) {
+    if (R[PC] === 0x60076960) R[0] = 0x55aa; // LOCK
+    step();
+  }
+  assert.equal(R[PC], 0x610f0abd, 'dp_clock_hook did not reach clock_back');
+  assert.equal(R[SP], spIn, 'dp_clock_hook must preserve SP');
+  assert.equal(R[0] >>> 0, 0x12345678, 'dp_clock_hook must load (396,sp) into d0');
+  assert.equal(R[1] >>> 0, 0x11112222, 'dp_clock_hook must preserve d1');
+  assert.equal(R[2] >>> 0, 0x22223333, 'dp_clock_hook must preserve d2');
+  assert.equal(R[3] >>> 0, 0x33334444, 'dp_clock_hook must preserve d3');
+  assert.equal(R[4] >>> 0, 0x55556666, 'dp_clock_hook must preserve a0');
+  assert.equal(R[5] >>> 0, 0x77778888, 'dp_clock_hook must preserve a1');
+  assert.equal(R[6] >>> 0, 0x9999aaaa, 'dp_clock_hook must preserve a2');
+  assert.equal(R[7] >>> 0, 0xbbbbcccc, 'dp_clock_hook must preserve a3');
+  assert.equal(m.ld32(syms.dp_ov_on), 0, 'dp_clock_hook must release overlay');
+  assert.equal(m.ld32(syms.dp_split_on), 0, 'dp_clock_hook must clear dp_split_on');
+  assert.equal((m.ld32(0x9bb90060) & 0x10), 0, 'dp_clock_hook must clear IMG2 bit 4');
+  for (const [off, val] of stockRegs) {
+    assert.equal(m.ld32(0x9bb90000 + off) >>> 0, val, `dp_clock_hook failed to restore reg ${off.toString(16)}`);
+  }
+
+  // Layer 4: dp_ov_sync(1, 50) with CR_A1 == 1 must release instead of redrawing
+  e2.setAspect(8);
+  e2.execSub(syms.dp_ov_sync, { d0: 1, d1: 35 }, 2_000_000, 'call32');
+  assert.equal(m.ld32(syms.dp_ov_on), 1);
+  e2.setAspect(1);
+  e2.execSub(syms.dp_ov_sync, { d0: 1, d1: 50 }, 2_000_000, 'call32');
+  assert.equal(m.ld32(syms.dp_ov_on), 0, 'dp_ov_sync must release when CR_A1 != 8');
+  assert.equal(m.ld32(syms.dp_split_on), 0, 'dp_ov_sync must clear dp_split_on when CR_A1 != 8');
+
+  // Layer 5: dp_prewarm_a53 aborts cleanly after a53_pwr_sync if user switched CR_A1 != 8
+  e2.resetTrace();
+  e2.setAspect(8);
+  m.st8(0xa32a8749, 0); // A53 cold
+  m.st32(syms.dp_prewarm_fail, 0);
+  e2.setOnPwrSync(() => { e2.setAspect(1); });
+  e2.execSub(syms.dp_prewarm_a53, {}, 2_000_000, 'call64');
+  assert.equal(e2.pwrCalls.length, 1, 'a53_pwr_sync should have been entered once');
+  assert.equal(e2.rpcCmds.length, 0, 'dp_prewarm_a53 must skip a53_cpu_rpc if CR_A1 changed during pwr_sync');
+  assert.equal(m.ld32(syms.dp_prewarm_fail), 0, 'abort must not latch dp_prewarm_fail');
+  assert.equal(m.ld32(syms.dp_ov_on), 0, 'abort must release overlay');
+  assert.equal(m.ld32(syms.dp_split_on), 0, 'abort must clear dp_split_on');
+  assert.equal(e2.getLockDepth(), 0);
+  console.log('[pass] Test 12b: v5.6 Bug 2 (commit/th/clock_hook/ov_sync/prewarm abort on CR_A1!=8)');
 }
 
 console.log('[done] All MN10300 machine-code tests passed!');

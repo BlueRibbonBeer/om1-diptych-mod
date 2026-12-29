@@ -26,9 +26,9 @@ INPUT_SHA = '688e5f2e968cb50c6c1f81a7e0603c734d3a8c121eb87176a1f05e9093995c81'
 BODY_SHA = 'e3e43fbe68f1bd27124e513f304ecd63b6d145a4f1766697a09fd3934e49ec88'
 DAT_SRC = HERE / 'DIPTA53.DAT'
 
-BUILD = ROOT / 'build' / 'a53-v55'
-OUT_DIR = ROOT / 'out' / 'to-card-a53-v55'
-OUT_BIN = ROOT / 'out' / 'E1431900-e14p-diptych-a53-v55.BIN'
+BUILD = ROOT / 'build' / 'a53-v57'
+OUT_DIR = ROOT / 'out' / 'to-card-a53-v57'
+OUT_BIN = ROOT / 'out' / 'E1431900-e14p-diptych-a53-v57.BIN'
 CARD_BIN = OUT_DIR / 'DCOLYMP' / 'E1439999.BIN'
 CARD_DAT = OUT_DIR / 'DIPTYCH' / 'DIPTA53.DAT'
 

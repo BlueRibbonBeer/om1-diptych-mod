@@ -57,7 +57,7 @@
  .global dp_state_hdr
 dp_state_hdr:
  .long 0x54504944                  /* "DIPT" */
- .long 0x0067000b                  /* A53 v5.5 */
+ .long 0x0067000d                  /* A53 v5.7 */
  .global dp_str_next
 dp_str_next:    .long 0
  .global dp_ic_next
@@ -458,6 +458,38 @@ dp_clock_hook:
  mov (24,sp),a1
  add 32,sp
 1:
+ mov (DP_OV_ON_UC),d0
+ cmp 1,d0
+ bne 3f
+ mov (SEC_READY),d0
+ and 32,d0
+ beq 3f
+ movbu (CR_A1),d0
+ cmp DP_ASPECT_VAL,d0
+ bne 4f
+ mov (GUI_STATE),d0
+ cmp 0x0108,d0
+ bne 4f
+ mov (CR_M44),d0
+ cmp 1,d0
+ bne 3f
+4:
+ clr d0
+ mov d0,(DP_SPLIT_ON_UC)
+ mov d0,(DP_DONE_PREV_UC)
+ mov d0,(DP_DONE_TICKS_UC)
+ add -32,sp
+ mov d1,(12,sp)
+ mov d3,(16,sp)
+ mov a0,(20,sp)
+ mov a1,(24,sp)
+ call dp_ov_release,[d2,d3,a2,a3],24
+ mov (12,sp),d1
+ mov (16,sp),d3
+ mov (20,sp),a0
+ mov (24,sp),a1
+ add 32,sp
+3:
  mov (396,sp),d0
  cmp d3,d0
  jmp clock_back
@@ -529,13 +561,9 @@ dp_th_tramp:
  mov (SEC_READY),d0
  and 32,d0
  beq dp_th_orig
- mov (DP_SPLIT_ON_UC),d0
- cmp 0,d0
- bne 1f
  movbu (CR_A1),d0
  cmp DP_ASPECT_VAL,d0
  bne dp_th_orig
-1:
  jmp dp_th_split
  .global dp_th_orig
 dp_th_orig:
